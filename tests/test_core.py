@@ -1,0 +1,142 @@
+import threading
+from pathlib import Path
+
+import pytest
+
+from radio2spotify.config import ConfigError, load_settings
+from radio2spotify.history import History
+from radio2spotify.song import Song, clean_for_search, fix_mojibake, normalize, parse_stream_title
+from radio2spotify.spotify_client import TrackMatch, _score
+from radio2spotify.stream import parse_icy_metadata
+from radio2spotify.worker import StationWorker
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+# ---------- texto ----------
+
+def test_parse_stream_title():
+    song = parse_stream_title("SUSANA FÉLIX - MAIS OLHOS QUE BARRIGA")
+    assert song == Song("SUSANA FÉLIX", "MAIS OLHOS QUE BARRIGA", "metadata")
+
+
+def test_parse_stream_title_without_separator():
+    assert parse_stream_title("Radio Alenquer") is None
+    assert parse_stream_title("") is None
+
+
+def test_fix_mojibake():
+    assert fix_mojibake("JosÃ© Cid") == "José Cid"
+    assert fix_mojibake("José Cid") == "José Cid"
+
+
+def test_normalize_and_clean():
+    assert normalize("Sérgio Godinho!") == "sergio godinho"
+    assert clean_for_search("Canção (Radio Edit) feat. Alguém") == "Canção"
+
+
+def test_parse_icy_metadata():
+    assert parse_icy_metadata("StreamTitle='Xutos & Pontapés - Circo de Feras';StreamUrl='';") \
+        == "Xutos & Pontapés - Circo de Feras"
+    assert parse_icy_metadata("StreamTitle='';") is None
+    assert parse_icy_metadata("nada") is None
+
+
+def test_score_prefers_right_track():
+    good = {"uri": "spotify:track:1", "name": "Circo de Feras",
+            "artists": [{"name": "Xutos & Pontapés"}]}
+    bad = {"uri": "spotify:track:2", "name": "Outra Coisa", "artists": [{"name": "Outro"}]}
+    s_good = _score(good, "XUTOS & PONTAPES", "CIRCO DE FERAS")
+    s_bad = _score(bad, "XUTOS & PONTAPES", "CIRCO DE FERAS")
+    assert s_good.score > 0.9 > s_bad.score
+
+
+# ---------- configuração ----------
+
+def test_example_config_loads(monkeypatch, tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text((ROOT / "config.example.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    settings = load_settings(cfg)
+    st = settings.stations[0]
+    assert st.name == "Rádio Voz de Alenquer"
+    assert st.interval_seconds == 60
+    # padrões globais + da rádio somam-se
+    assert "jingle" in st.ignore_patterns and "^radio alenquer$" in st.ignore_patterns
+
+
+def test_config_env_expansion(monkeypatch, tmp_path):
+    monkeypatch.setenv("MINHA_PLAYLIST", "37i9dQZF1DXcBWIGoYBM5M")
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        "stations:\n  - name: X\n    stream_url: http://x\n    playlist: ${MINHA_PLAYLIST}\n",
+        encoding="utf-8",
+    )
+    assert load_settings(cfg).stations[0].playlist == "37i9dQZF1DXcBWIGoYBM5M"
+
+
+def test_config_rejects_bad_source(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(
+        "stations:\n  - name: X\n    stream_url: http://x\n    playlist: p\n    source: radio\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError):
+        load_settings(cfg)
+
+
+# ---------- worker (sem rede) ----------
+
+class FakeSpotify:
+    def __init__(self, match=True):
+        self.match = match
+        self.added = []
+        self.contents = set()
+
+    def find_track(self, song, min_score):
+        if not self.match:
+            return None
+        return TrackMatch(uri=f"spotify:track:{normalize(song.title).replace(' ', '')}",
+                          artist=song.artist, title=song.title, score=1.0)
+
+    def resolve_playlist(self, playlist):
+        return "PLAYLIST"
+
+    def playlist_uris(self, pid):
+        return self.contents
+
+    def add_track(self, pid, uri):
+        self.added.append(uri)
+        self.contents.add(uri)
+
+
+def _worker(tmp_path, monkeypatch, titles, spotify, **station_kw):
+    from radio2spotify import worker as worker_mod
+    from radio2spotify.config import Station
+
+    it = iter(titles)
+    monkeypatch.setattr(worker_mod, "read_icy_title", lambda url: next(it))
+    station = Station(name="Teste", stream_url="http://x", playlist="p", source="metadata",
+                      ignore_patterns=["^radio alenquer$"], **station_kw)
+    history = History(tmp_path / "h.sqlite3")
+    return StationWorker(station, history, spotify, None, threading.Event()), history
+
+
+def test_worker_adds_once_and_skips_repeats(tmp_path, monkeypatch):
+    sp = FakeSpotify()
+    w, history = _worker(tmp_path, monkeypatch,
+                         ["A - Um", "A - Um", "Radio Alenquer", "B - Dois", "A - Um"], sp)
+    for _ in range(5):
+        w.run_once()
+    # "A - Um" volta a tocar depois, mas já está na playlist -> não duplica
+    assert sp.added == ["spotify:track:um", "spotify:track:dois"]
+    statuses = [r[4] for r in history.recent(10)]
+    assert statuses == ["already_in_playlist", "added", "added"]
+
+
+def test_worker_not_found(tmp_path, monkeypatch):
+    sp = FakeSpotify(match=False)
+    w, history = _worker(tmp_path, monkeypatch, ["C - Três"], sp)
+    w.run_once()
+    assert sp.added == []
+    assert history.recent(1)[0][4] == "not_found"

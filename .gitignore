@@ -1,0 +1,16 @@
+# segredos e dados locais
+.env
+config.yaml
+data/
+.cache*
+*.sqlite3
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+build/
+dist/

@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "radio-to-spotify"
+version = "0.1.0"
+description = "Ouve rádios, deteta as músicas e adiciona-as a playlists do Spotify."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+  "spotipy>=2.26,<3",
+  "shazamio>=0.9,<1",
+  "PyYAML>=6,<7",
+  "requests>=2.31,<3",
+]
+
+[project.scripts]
+radio2spotify = "radio2spotify.cli:main"
+
+[tool.setuptools]
+packages = ["radio2spotify"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

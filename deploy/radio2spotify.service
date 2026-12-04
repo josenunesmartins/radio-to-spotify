@@ -1,0 +1,23 @@
+# Serviço systemd (Linux / Raspberry Pi).
+# Ajusta User e os caminhos, depois:
+#   sudo cp deploy/radio2spotify.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now radio2spotify
+#   journalctl -u radio2spotify -f      # ver os logs
+
+[Unit]
+Description=radio-to-spotify — rádio para playlists do Spotify
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/radio-to-spotify
+EnvironmentFile=/home/pi/radio-to-spotify/.env
+ExecStart=/home/pi/radio-to-spotify/.venv/bin/python -m radio2spotify -c config.yaml run
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
