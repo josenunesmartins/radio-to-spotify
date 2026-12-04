@@ -1,0 +1,60 @@
+# radio-to-spotify — configuração
+#
+# Copia este ficheiro para config.yaml e ajusta-o:
+#     cp config.example.yaml config.yaml
+#
+# Valores na forma ${NOME} são lidos de variáveis de ambiente (ou do ficheiro .env),
+# para não guardares segredos neste ficheiro.
+
+# Definições globais (cada rádio pode sobrepor qualquer uma delas)
+defaults:
+  # De quantos em quantos segundos se verifica o que está a tocar.
+  interval_seconds: 60
+
+  # De onde vem o nome da música:
+  #   auto     -> usa o título que a rádio envia no stream; se não houver, reconhece o áudio
+  #   metadata -> só o título enviado pela rádio (não gasta reconhecimento)
+  #   audio    -> grava um excerto e reconhece-o (Shazam ou AudD)
+  source: auto
+
+  # Duração do excerto gravado para reconhecimento de áudio.
+  sample_seconds: 12
+
+  # Motor de reconhecimento de áudio: shazam (gratuito, sem conta) ou audd (precisa de chave)
+  recognizer: shazam
+
+  # Só adiciona se a música encontrada no Spotify for parecida com a detetada (0 a 1).
+  min_match_score: 0.6
+
+  # Não volta a adicionar uma música que já esteja na playlist.
+  skip_if_in_playlist: true
+
+  # Títulos que não são músicas (jingles, publicidade, programas). Expressões regulares,
+  # sem distinção de maiúsculas.
+  ignore_patterns:
+    - "^radio\\b"
+    - "^rádio\\b"
+    - "publicidade"
+    - "noticias|notícias"
+    - "jingle"
+
+stations:
+  - name: Rádio Voz de Alenquer
+    # Stream público da rádio (listado no diretório Icecast: dir.xiph.org)
+    stream_url: http://ec2.yesstreaming.net:2970/stream
+    # ID da playlist (o código no link de partilha:
+    # https://open.spotify.com/playlist/<ID>) OU o nome da playlist.
+    # Se usares um nome que ainda não existe, a playlist é criada.
+    playlist: Rádio Voz de Alenquer — o que tocou
+    # Esta rádio envia "ARTISTA - TÍTULO" no stream, por isso não precisa de reconhecimento.
+    source: auto
+    ignore_patterns:
+      - "^radio alenquer$"
+
+  # Exemplo de uma segunda rádio — tira os comentários e ajusta:
+  # - name: Outra rádio
+  #   stream_url: https://exemplo.com/stream.mp3
+  #   playlist: 37i9dQZF1DXcBWIGoYBM5M
+  #   source: audio
+  #   interval_seconds: 90
+  #   enabled: true

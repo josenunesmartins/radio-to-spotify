@@ -1,0 +1,183 @@
+"""Linha de comandos: login, run, check, history."""
+
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import signal
+import sys
+import threading
+from pathlib import Path
+
+from . import __version__
+from .config import ConfigError, Settings, Station, load_settings
+from .history import History
+from .recognize import build_recognizer
+from .stream import ffmpeg_available, read_icy_title
+
+log = logging.getLogger("radio2spotify")
+
+
+def _setup_logging(verbose: bool) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    for noisy in ("urllib3", "spotipy", "asyncio", "aiohttp"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+def _select(settings: Settings, only: list[str] | None) -> list[Station]:
+    stations = [s for s in settings.stations if s.enabled]
+    if only:
+        wanted = {o.lower() for o in only}
+        stations = [s for s in settings.stations if s.name.lower() in wanted or s.slug in wanted]
+        if not stations:
+            raise ConfigError(f"Nenhuma rádio corresponde a {only}")
+    return stations
+
+
+def _recognizer_for(station: Station, settings: Settings):
+    if station.source == "metadata":
+        return None
+    if station.recognizer == "audd" and not settings.audd_api_token:
+        raise ConfigError(f"{station.name}: recognizer 'audd' precisa de AUDD_API_TOKEN")
+    if not ffmpeg_available():
+        log.warning("%s: ffmpeg não instalado; o reconhecimento de áudio fica desligado.",
+                    station.name)
+        return None
+    return build_recognizer(station.recognizer, settings.audd_api_token)
+
+
+# ---------------- comandos ----------------
+
+def cmd_login(args, settings: Settings) -> int:
+    from .spotify_client import interactive_login
+
+    user = interactive_login(settings.spotify_cache_path)
+    print(f"\nLogin feito como: {user}. Token guardado em {settings.spotify_cache_path}")
+    return 0
+
+
+def cmd_run(args, settings: Settings) -> int:
+    from .worker import StationWorker
+
+    stations = _select(settings, args.station)
+    spotify = None
+    if not args.no_spotify:
+        from .spotify_client import SpotifyPlaylists
+        spotify = SpotifyPlaylists(settings.spotify_cache_path)
+
+    history = History(settings.database_path)
+    stop = threading.Event()
+
+    def _stop(signum, _frame):
+        log.info("Sinal %s recebido, a parar...", signum)
+        stop.set()
+
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGTERM, _stop)
+
+    workers = [
+        StationWorker(s, history, spotify, _recognizer_for(s, settings), stop,
+                      dry_run=args.dry_run, workdir=settings.database_path.parent / "tmp")
+        for s in stations
+    ]
+
+    if args.once:
+        for w in workers:
+            try:
+                w.run_once()
+            except Exception as exc:
+                log.error("%s: %s", w.station.name, exc)
+        history.close()
+        return 0
+
+    threads = [threading.Thread(target=w.run_forever, name=w.station.slug, daemon=True)
+               for w in workers]
+    log.info("radio-to-spotify %s — %d rádio(s)%s", __version__, len(threads),
+             " [dry-run]" if args.dry_run else "")
+    for t in threads:
+        t.start()
+    while any(t.is_alive() for t in threads) and not stop.is_set():
+        stop.wait(1)
+    for t in threads:
+        t.join(timeout=10)
+    history.close()
+    return 0
+
+
+def cmd_check(args, settings: Settings) -> int:
+    """Verifica cada rádio: stream acessível, título no stream, ffmpeg, Spotify."""
+    ok = True
+    print(f"ffmpeg: {'sim' if ffmpeg_available() else 'NÃO (só o modo metadata funciona)'}")
+    for s in _select(settings, args.station):
+        print(f"\n== {s.name}")
+        print(f"   stream:   {s.stream_url}")
+        print(f"   playlist: {s.playlist}   source: {s.source}")
+        try:
+            title = read_icy_title(s.stream_url)
+            print(f"   título no stream: {title!r}" if title
+                  else "   a rádio não envia título no stream (vai usar reconhecimento de áudio)")
+        except Exception as exc:
+            ok = False
+            print(f"   ERRO a ligar ao stream: {exc}")
+    token = Path(settings.spotify_cache_path)
+    print(f"\nSpotify: {'login feito' if token.exists() else 'falta login (python -m radio2spotify login)'}")
+    return 0 if ok else 1
+
+
+def cmd_history(args, settings: Settings) -> int:
+    history = History(settings.database_path)
+    rows = history.recent(args.limit, args.station[0] if args.station else None)
+    for played_at, station, artist, title, status in rows:
+        print(f"{played_at}  {station:<25.25}  {status:<20}  {artist} - {title}")
+    if not rows:
+        print("Ainda não há histórico.")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="radio2spotify",
+        description="Ouve rádios, deteta as músicas e adiciona-as a playlists do Spotify.",
+    )
+    parser.add_argument("-c", "--config", default=os.environ.get("R2S_CONFIG", "config.yaml"),
+                        help="ficheiro de configuração (por omissão: config.yaml)")
+    parser.add_argument("-v", "--verbose", action="store_true", help="mais detalhe nos logs")
+    parser.add_argument("--version", action="version", version=__version__)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("login", help="autorizar o acesso à tua conta Spotify (uma vez)")
+
+    p_run = sub.add_parser("run", help="arrancar o serviço")
+    p_run.add_argument("-s", "--station", action="append", help="só esta rádio (repetível)")
+    p_run.add_argument("--once", action="store_true", help="um único ciclo e sair")
+    p_run.add_argument("--dry-run", action="store_true",
+                       help="procura no Spotify mas não adiciona nada")
+    p_run.add_argument("--no-spotify", action="store_true",
+                       help="só deteta e regista as músicas, sem Spotify")
+
+    p_check = sub.add_parser("check", help="testar a configuração e os streams")
+    p_check.add_argument("-s", "--station", action="append")
+
+    p_hist = sub.add_parser("history", help="ver as últimas músicas detetadas")
+    p_hist.add_argument("-n", "--limit", type=int, default=20)
+    p_hist.add_argument("-s", "--station", action="append")
+
+    args = parser.parse_args(argv)
+    _setup_logging(args.verbose)
+    try:
+        settings = load_settings(args.config)
+        handler = {"login": cmd_login, "run": cmd_run,
+                   "check": cmd_check, "history": cmd_history}[args.command]
+        return handler(args, settings)
+    except (ConfigError, RuntimeError) as exc:
+        log.error("%s", exc)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,9 @@
+services:
+  radio2spotify:
+    build: .
+    container_name: radio2spotify
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      - ./data:/data
