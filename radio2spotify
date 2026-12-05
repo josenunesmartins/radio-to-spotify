@@ -1,0 +1,358 @@
+#!/usr/bin/env bash
+# radio-to-spotify — ouve rádios e adiciona as músicas a playlists do Spotify.
+#
+# Três formas de usar:
+#
+#   Local (na pasta do projeto clonado):
+#       ./radio2spotify check | login | run | history ...
+#       Tudo fica nessa pasta: .venv/, config.yaml, data/.
+#
+#   Instalação para o utilizador atual:
+#       ./radio2spotify --install [--with-audio]
+#       Comando em ~/.local/bin; programa em ~/.local/share/radio2spotify;
+#       configuração em ~/.config/radio2spotify; histórico em ~/.local/state/radio2spotify.
+#
+#   Instalação para o sistema (todos os utilizadores, tudo em /usr/local):
+#       ./radio2spotify --install-system [--with-audio]
+#       Comando em /usr/local/bin; programa em /usr/local/lib/radio2spotify;
+#       configuração em /usr/local/etc/radio2spotify; histórico em
+#       /usr/local/var/lib/radio2spotify; serviço em /usr/local/lib/systemd/system.
+#
+# Opções deste script (o resto é passado ao programa):
+#   --install [--with-audio]          instala para o utilizador atual
+#   --install-system [--with-audio]   instala para o sistema (pede sudo)
+#   --uninstall | --uninstall-system  remove a instalação (mantém config e histórico)
+#   --enable-service                  ativa o serviço (arranca sozinho, corre sempre)
+#   --disable-service                 para e desativa o serviço
+#   --service-credentials             (re)define as credenciais do serviço
+#   --paths                           mostra onde fica cada coisa
+#   --help-install                    mostra esta ajuda
+set -euo pipefail
+
+# Esta linha é reescrita pela instalação: local | user | system
+R2S_MODE="local"
+
+APP_NAME="radio2spotify"
+SYSTEM_USER="radio2spotify"
+SECRET_VARS=(SPOTIFY_CLIENT_ID SPOTIFY_CLIENT_SECRET SPOTIFY_REFRESH_TOKEN)
+
+die() { echo "radio2spotify: $*" >&2; exit 1; }
+
+# ---------------------------------------------------------------- caminhos
+
+set_paths() {
+    local mode="$1"
+    case "$mode" in
+        local)
+            SRC_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+            APP_DIR="$SRC_DIR"
+            VENV_DIR="$SRC_DIR/.venv"
+            CONFIG_DIR="$SRC_DIR"
+            DATA_DIR="$SRC_DIR/data"
+            BIN_PATH="$SRC_DIR/radio2spotify"
+            DOC_DIR="$SRC_DIR"
+            UNIT_DIR=""
+            ;;
+        user)
+            local data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+            local config_home="${XDG_CONFIG_HOME:-$HOME/.config}"
+            local state_home="${XDG_STATE_HOME:-$HOME/.local/state}"
+            APP_DIR="$data_home/$APP_NAME"
+            VENV_DIR="$APP_DIR/venv"
+            CONFIG_DIR="$config_home/$APP_NAME"
+            DATA_DIR="$state_home/$APP_NAME"
+            BIN_PATH="$HOME/.local/bin/$APP_NAME"
+            DOC_DIR="$APP_DIR/doc"
+            UNIT_DIR="$config_home/systemd/user"
+            ;;
+        system)
+            APP_DIR="/usr/local/lib/$APP_NAME"
+            VENV_DIR="$APP_DIR/venv"
+            CONFIG_DIR="/usr/local/etc/$APP_NAME"
+            DATA_DIR="/usr/local/var/lib/$APP_NAME"
+            BIN_PATH="/usr/local/bin/$APP_NAME"
+            DOC_DIR="/usr/local/share/doc/$APP_NAME"
+            UNIT_DIR="/usr/local/lib/systemd/system"
+            ;;
+    esac
+    CONFIG_FILE="$CONFIG_DIR/config.yaml"
+    CREDS_FILE="$CONFIG_DIR/credentials.env"
+    UNIT_FILE="${UNIT_DIR:+$UNIT_DIR/$APP_NAME.service}"
+}
+
+show_paths() {
+    echo "Modo:          $R2S_MODE"
+    echo "Comando:       $BIN_PATH"
+    echo "Programa:      $APP_DIR"
+    echo "Python (venv): $VENV_DIR"
+    echo "Configuração:  $CONFIG_FILE"
+    echo "Histórico:     $DATA_DIR"
+    if [[ -n "$UNIT_FILE" ]]; then
+        echo "Serviço:       $UNIT_FILE"
+        echo "Credenciais:   $CREDS_FILE (só para o serviço)"
+    fi
+}
+
+# ---------------------------------------------------------------- utilitários
+
+as_root() { if [[ $EUID -eq 0 ]]; then "$@"; else sudo "$@"; fi; }
+
+# Corre como root no modo sistema, como o próprio utilizador nos outros.
+priv() { if [[ "$TARGET_MODE" == system ]]; then as_root "$@"; else "$@"; fi; }
+
+need_python() {
+    command -v python3 >/dev/null || die "falta o python3 (sudo apt install python3 python3-venv)"
+    python3 -c 'import venv, ensurepip' 2>/dev/null \
+        || die "falta o módulo venv do Python (sudo apt install python3-venv)"
+}
+
+make_venv() {  # make_venv <dir> <with_audio> [priv]
+    local venv="$1" audio="$2" run="${3:-}"
+    need_python
+    if [[ ! -x "$venv/bin/python" ]]; then
+        echo "A criar o ambiente Python em $venv ..."
+        $run python3 -m venv "$venv"
+    fi
+    echo "A instalar as dependências ..."
+    $run "$venv/bin/pip" install -q --upgrade pip >/dev/null 2>&1 || true
+    $run "$venv/bin/pip" install -q -r "$SRC_DIR/requirements.txt"
+    if [[ "$audio" == 1 ]]; then
+        "$venv/bin/python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' \
+            || die "o reconhecimento de áudio (Shazam) precisa de Python 3.10+"
+        $run "$venv/bin/pip" install -q -r "$SRC_DIR/requirements-audio.txt"
+    fi
+}
+
+systemctl_mode() {
+    if [[ "$R2S_MODE" == user ]]; then systemctl --user "$@"; else as_root systemctl "$@"; fi
+}
+
+# ---------------------------------------------------------------- instalação
+
+do_install() {
+    TARGET_MODE="$1"; local audio="$2"
+    [[ "$R2S_MODE" == local ]] \
+        || die "a instalação faz-se a partir da pasta do projeto clonado (./radio2spotify $3)"
+    local src="$SRC_DIR"
+    set_paths "$TARGET_MODE"
+    SRC_DIR="$src"
+
+    echo "== Instalação ($TARGET_MODE)"
+    if [[ "$TARGET_MODE" == system ]] && ! id "$SYSTEM_USER" >/dev/null 2>&1; then
+        echo "A criar o utilizador de sistema '$SYSTEM_USER' ..."
+        as_root useradd --system --no-create-home --home-dir "$DATA_DIR" \
+            --shell /usr/sbin/nologin "$SYSTEM_USER"
+    fi
+
+    priv mkdir -p "$APP_DIR" "$CONFIG_DIR" "$DATA_DIR" "$DOC_DIR" "$(dirname "$BIN_PATH")"
+
+    # Programa: substitui o código, mantém o venv.
+    priv rm -rf "$APP_DIR/radio_to_spotify"
+    priv cp -r "$SRC_DIR/radio_to_spotify" "$APP_DIR/"
+    priv find "$APP_DIR/radio_to_spotify" -name '__pycache__' -prune -exec rm -rf {} +
+    priv cp "$SRC_DIR/requirements.txt" "$SRC_DIR/requirements-audio.txt" "$APP_DIR/"
+    make_venv "$VENV_DIR" "$audio" "$( [[ "$TARGET_MODE" == system ]] && echo as_root )"
+
+    # Documentação e exemplo de configuração.
+    priv cp "$SRC_DIR/README.md" "$SRC_DIR/LICENSE" "$SRC_DIR/config.example.yaml" "$DOC_DIR/"
+    priv mkdir -p "$DOC_DIR/docs" && priv cp "$SRC_DIR"/docs/*.md "$DOC_DIR/docs/"
+
+    # Configuração: só é criada se ainda não existir (nunca é sobreposta).
+    if priv test -f "$CONFIG_FILE"; then
+        echo "Configuração existente mantida: $CONFIG_FILE"
+    else
+        priv cp "$SRC_DIR/config.example.yaml" "$CONFIG_FILE"
+        echo "Configuração criada: $CONFIG_FILE"
+    fi
+
+    # Comando: cópia deste script, marcada com o modo de instalação.
+    local tmp; tmp="$(mktemp)"
+    sed "s/^R2S_MODE=\"local\"$/R2S_MODE=\"$TARGET_MODE\"/" "$SRC_DIR/radio2spotify" > "$tmp"
+    priv install -m 755 "$tmp" "$BIN_PATH"
+    rm -f "$tmp"
+
+    # Permissões no modo sistema: o serviço corre como '$SYSTEM_USER'.
+    if [[ "$TARGET_MODE" == system ]]; then
+        as_root chown -R "$SYSTEM_USER:$SYSTEM_USER" "$DATA_DIR"
+        as_root chmod 755 "$DATA_DIR"
+        as_root chmod 644 "$CONFIG_FILE"
+    fi
+
+    write_unit
+    R2S_MODE="$TARGET_MODE"
+
+    echo
+    show_paths
+    echo
+    if [[ "$TARGET_MODE" == user ]] && [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
+        echo "Nota: ~/.local/bin não está no PATH. Abre um terminal novo ou acrescenta ao ~/.bashrc:"
+        echo '  export PATH="$HOME/.local/bin:$PATH"'
+        echo
+    fi
+    if systemctl_mode is-active --quiet "$APP_NAME" 2>/dev/null; then
+        systemctl_mode restart "$APP_NAME"
+        echo "Serviço reiniciado com a versão nova."
+    else
+        echo "Próximos passos:"
+        echo "  1. editar a configuração:  ${EDITOR:-nano} $CONFIG_FILE"
+        echo "  2. testar:                 $APP_NAME check"
+        echo "  3. login no Spotify:       $APP_NAME login"
+        echo "  4. serviço permanente:     $APP_NAME --enable-service"
+    fi
+}
+
+write_unit() {
+    local tmp; tmp="$(mktemp)"
+    if [[ "$TARGET_MODE" == system ]]; then
+        cat > "$tmp" <<EOF
+[Unit]
+Description=radio-to-spotify — rádio para playlists do Spotify
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$SYSTEM_USER
+Group=$SYSTEM_USER
+EnvironmentFile=$CREDS_FILE
+ExecStart="$BIN_PATH" run
+Restart=always
+RestartSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=$DATA_DIR
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    else
+        cat > "$tmp" <<EOF
+[Unit]
+Description=radio-to-spotify — rádio para playlists do Spotify
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=$CREDS_FILE
+ExecStart="$BIN_PATH" run
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target
+EOF
+    fi
+    priv mkdir -p "$UNIT_DIR"
+    priv install -m 644 "$tmp" "$UNIT_FILE"
+    rm -f "$tmp"
+    if [[ "$TARGET_MODE" == system ]]; then
+        as_root systemctl daemon-reload 2>/dev/null \
+            || echo "Aviso: não consegui recarregar o systemd (systemctl daemon-reload)." >&2
+    else systemctl --user daemon-reload 2>/dev/null || true; fi
+}
+
+do_uninstall() {
+    local mode="$1"
+    set_paths "$mode"
+    TARGET_MODE="$mode"; R2S_MODE="$mode"
+    echo "== A remover a instalação ($mode)"
+    systemctl_mode disable --now "$APP_NAME" 2>/dev/null || true
+    priv rm -f "$UNIT_FILE" "$BIN_PATH"
+    priv rm -rf "$APP_DIR"
+    [[ "$mode" == system ]] && priv rm -rf "$DOC_DIR"
+    if [[ "$mode" == system ]]; then as_root systemctl daemon-reload 2>/dev/null || true
+    else systemctl --user daemon-reload 2>/dev/null || true; fi
+    echo "Removidos: comando, programa e serviço."
+    echo "Mantidos (apaga-os à mão se já não precisares):"
+    echo "  configuração e credenciais: $CONFIG_DIR"
+    echo "  histórico:                  $DATA_DIR"
+    [[ "$mode" == system ]] && echo "  utilizador de sistema:      $SYSTEM_USER (sudo userdel $SYSTEM_USER)"
+    return 0
+}
+
+# ---------------------------------------------------------------- serviço
+
+require_installed() {
+    [[ "$R2S_MODE" != local ]] || die "o serviço só existe nas instalações (--install ou --install-system)"
+    TARGET_MODE="$R2S_MODE"
+}
+
+ask_credentials() {
+    require_installed
+    echo "Credenciais do Spotify para o serviço (o texto não aparece enquanto escreves)."
+    echo "O refresh token é o que o '$APP_NAME login' mostra."
+    local lines="" var value
+    for var in "${SECRET_VARS[@]}"; do
+        read -rsp "  $var: " value; echo
+        [[ -n "$value" ]] || die "$var não pode ficar vazio"
+        [[ "$value" =~ ^[A-Za-z0-9._~+/=-]+$ ]] || die "$var tem caracteres inesperados"
+        lines+="$var=$value"$'\n'
+    done
+    printf '%s' "$lines" | priv sh -c "umask 077 && mkdir -p '$CONFIG_DIR' && cat > '$CREDS_FILE'"
+    echo "Guardadas em $CREDS_FILE (permissões 600, lidas só pelo systemd)."
+}
+
+enable_service() {
+    require_installed
+    if ! priv test -f "$CREDS_FILE"; then ask_credentials; fi
+    systemctl_mode daemon-reload
+    systemctl_mode enable --now "$APP_NAME"
+    if [[ "$R2S_MODE" == user ]]; then
+        # Sem "linger", o serviço de utilizador pára quando sais da sessão.
+        if [[ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null)" != yes ]]; then
+            echo "A ativar o arranque sem sessão iniciada (loginctl enable-linger) ..."
+            loginctl enable-linger "$USER" 2>/dev/null || as_root loginctl enable-linger "$USER"
+        fi
+        echo "Logs: journalctl --user -u $APP_NAME -f"
+    else
+        echo "Logs: journalctl -u $APP_NAME -f"
+    fi
+}
+
+# ---------------------------------------------------------------- execução
+
+set_paths "$R2S_MODE"
+WITH_AUDIO=0
+[[ " $* " == *" --with-audio "* ]] && WITH_AUDIO=1
+
+case "${1:-}" in
+    --install)            do_install user "$WITH_AUDIO" --install; exit ;;
+    --install-system)     do_install system "$WITH_AUDIO" --install-system; exit ;;
+    --uninstall)          do_uninstall user; exit ;;
+    --uninstall-system)   do_uninstall system; exit ;;
+    --enable-service)     enable_service; exit ;;
+    --disable-service)    require_installed; systemctl_mode disable --now "$APP_NAME"; exit ;;
+    --service-credentials)
+        ask_credentials
+        systemctl_mode try-restart "$APP_NAME" 2>/dev/null || true
+        exit ;;
+    --paths)              show_paths; exit ;;
+    --help-install)       sed -n '2,30p' "$(readlink -f "${BASH_SOURCE[0]}")" | sed 's/^# \{0,1\}//'; exit ;;
+esac
+
+# Modo local: na primeira utilização cria o ambiente Python e o config.yaml.
+if [[ "$R2S_MODE" == local ]]; then
+    [[ -x "$VENV_DIR/bin/python" ]] || make_venv "$VENV_DIR" "$WITH_AUDIO"
+    if [[ ! -f "$CONFIG_FILE" ]]; then
+        cp "$SRC_DIR/config.example.yaml" "$CONFIG_FILE"
+        echo "Configuração criada a partir do exemplo: $CONFIG_FILE" >&2
+    fi
+fi
+args=()
+for a in "$@"; do [[ "$a" == --with-audio ]] || args+=("$a"); done
+set -- "${args[@]+"${args[@]}"}"
+[[ -x "$VENV_DIR/bin/python" ]] || die "instalação incompleta: falta $VENV_DIR (volta a instalar)"
+
+# Modo sistema: 'run' corre como o utilizador do serviço, que é quem escreve o histórico.
+if [[ "$R2S_MODE" == system && "${1:-}" == run && "$(id -un)" != "$SYSTEM_USER" ]]; then
+    preserve="$(IFS=,; echo "${SECRET_VARS[*]},SPOTIFY_REDIRECT_URI,AUDD_API_TOKEN")"
+    exec sudo -u "$SYSTEM_USER" --preserve-env="$preserve" "$BIN_PATH" "$@"
+fi
+
+export R2S_CONFIG="${R2S_CONFIG:-$CONFIG_FILE}"
+export R2S_DATA_DIR="${R2S_DATA_DIR:-$DATA_DIR}"
+export PYTHONPATH="$APP_DIR${PYTHONPATH:+:$PYTHONPATH}"
+exec "$VENV_DIR/bin/python" -m radio_to_spotify "$@"

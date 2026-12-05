@@ -144,7 +144,7 @@ def cmd_check(args, settings: Settings) -> int:
 
 
 def cmd_history(args, settings: Settings) -> int:
-    history = History(settings.database_path)
+    history = History(settings.database_path, readonly=True)
     rows = history.recent(args.limit, args.station[0] if args.station else None)
     for played_at, station, artist, title, status in rows:
         print(f"{played_at}  {station:<25.25}  {status:<20}  {artist} - {title}")
