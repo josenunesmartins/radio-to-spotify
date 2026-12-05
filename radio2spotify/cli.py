@@ -57,8 +57,11 @@ def cmd_login(args, settings: Settings) -> int:
 
     user, refresh_token = interactive_login()
     print(f"\nLogin feito como: {user}.")
-    print("\nO token NÃO foi guardado em nenhum ficheiro. Define-o como variável de ambiente:\n")
-    print(f"   export SPOTIFY_REFRESH_TOKEN='{refresh_token}'\n")
+    print("\nO token NÃO foi guardado em nenhum ficheiro. Define-o como variável de ambiente,")
+    print("com o histórico do terminal desligado:\n")
+    print("   set +o history          # zsh: fc -p")
+    print(f"   export SPOTIFY_REFRESH_TOKEN='{refresh_token}'")
+    print("   set -o history          # zsh: fc -P\n")
     print("Trata-o como uma palavra-passe: dá acesso às tuas playlists.")
     return 0
 

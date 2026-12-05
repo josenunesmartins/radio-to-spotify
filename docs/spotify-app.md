@@ -51,12 +51,33 @@ Aceita os termos e clica em **Save**.
 1. Na página da app, abre **Settings**.
 2. Copia o **Client ID**.
 3. Clica em **View client secret** e copia o **Client Secret**.
-4. Define os dois como variáveis de ambiente, no terminal onde vais correr o programa:
+4. Define os dois como variáveis de ambiente, no terminal onde vais correr o programa.
+   **Começa por desligar o histórico do terminal**, para que os valores não fiquem
+   gravados em texto simples no `~/.bash_history` / `~/.zsh_history`:
+
+**bash** (Linux, Raspberry Pi):
 
 ```bash
+set +o history                                  # 1. desliga o histórico
 export SPOTIFY_CLIENT_ID='o_teu_client_id'
 export SPOTIFY_CLIENT_SECRET='o_teu_client_secret'
+set -o history                                  # 2. volta a ligá-lo
 ```
+
+**zsh** (terminal por omissão do macOS):
+
+```zsh
+fc -p                                           # 1. histórico temporário, só em memória
+export SPOTIFY_CLIENT_ID='o_teu_client_id'
+export SPOTIFY_CLIENT_SECRET='o_teu_client_secret'
+fc -P                                           # 2. descarta-o e volta ao normal
+```
+
+Depois confirma com `history | tail -5` que as linhas com os valores não aparecem.
+
+> Não uses `HISTSIZE=0` para isto: no bash apaga também o histórico da sessão e, ao
+> fechar o terminal, pode deixar o `~/.bash_history` vazio. `set +o history` (bash) e
+> `fc -p` (zsh) só pausam a gravação.
 
 > O **Client Secret** é uma palavra-passe. Não o escrevas em ficheiros do projeto nem o
 > publiques. Se achares que ficou exposto, em **Settings** podes gerar um novo
@@ -81,11 +102,13 @@ python -m radio2spotify login
 
 Se correr bem, aparece `Login feito como: <o teu nome>` e uma linha
 `export SPOTIFY_REFRESH_TOKEN='...'`. O token **não é guardado em nenhum ficheiro**:
-copia essa linha e corre-a no terminal (ou põe o valor no ambiente do serviço — ver
-abaixo).
+define-o como variável, outra vez com o histórico desligado (ou põe o valor no
+ambiente do serviço — ver abaixo).
 
 ```bash
+set +o history                                  # zsh: fc -p
 export SPOTIFY_REFRESH_TOKEN='o_token_que_apareceu'
+set -o history                                  # zsh: fc -P
 ```
 
 #### Como funciona a autenticação
@@ -108,11 +131,20 @@ Nunca num ficheiro do projeto. Algumas opções:
   `docker-compose.yml` passa-as ao contentor.
 - **systemd:** `sudo systemctl edit radio2spotify` e acrescenta linhas
   `Environment=SPOTIFY_CLIENT_ID=...` (fica num override legível só pelo root).
-- **macOS:** guarda-as no Keychain e lê-as quando precisas:
+- **macOS:** guarda-as no Keychain e lê-as quando precisas. Com `-w` no fim e sem
+  valor, o `security` pede o segredo sem o mostrar, por isso ele nunca chega ao
+  histórico:
 
-  ```bash
-  security add-generic-password -a "$USER" -s radio2spotify-secret -w 'o_teu_client_secret'
-  export SPOTIFY_CLIENT_SECRET="$(security find-generic-password -s radio2spotify-secret -w)"
+  ```zsh
+  # guardar (uma vez por variável; pede o valor)
+  security add-generic-password -a "$USER" -s radio2spotify-client-id -w
+  security add-generic-password -a "$USER" -s radio2spotify-client-secret -w
+  security add-generic-password -a "$USER" -s radio2spotify-refresh-token -w
+
+  # carregar no terminal (estas linhas não têm segredos, podem ficar no histórico)
+  export SPOTIFY_CLIENT_ID="$(security find-generic-password -s radio2spotify-client-id -w)"
+  export SPOTIFY_CLIENT_SECRET="$(security find-generic-password -s radio2spotify-client-secret -w)"
+  export SPOTIFY_REFRESH_TOKEN="$(security find-generic-password -s radio2spotify-refresh-token -w)"
   ```
 
 - **Gestor de palavras-passe com CLI** (1Password `op`, Bitwarden `bw`, etc.):
@@ -163,7 +195,7 @@ Em alternativa, cada pessoa cria a sua própria app seguindo este guia.
 | `invalid_client` ao trocar o código | `SPOTIFY_CLIENT_SECRET` errado, ou foi renovado no portal. Copia-o de novo. |
 | `O SPOTIFY_REFRESH_TOKEN não é válido` | O acesso foi revogado ou o Client Secret mudou. Repete o `login` e atualiza a variável. |
 | `403` ao adicionar músicas ou criar a playlist | A conta dona da app não tem Premium ativo, ou estás a usar uma conta que não está em **User Management**. |
-| `Falta a variável de ambiente ...` | Essa variável não está definida no terminal ou no serviço. Faz `export NOME='valor'` (ou define-a no Docker/systemd). `check` mostra as que faltam. |
+| `Falta a variável de ambiente ...` | Essa variável não está definida no terminal ou no serviço. Define-a com o histórico desligado (ver o passo 3) ou no Docker/systemd. `check` mostra as que faltam. |
 | Falta `SPOTIFY_REFRESH_TOKEN` | Corre `python -m radio2spotify login` e define a variável que ele mostra. |
 | `429` / `QUOTA_EXCEEDED` | Demasiados pedidos. Aumenta o `interval_seconds` no `config.yaml`. |
 
