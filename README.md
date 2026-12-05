@@ -6,6 +6,65 @@ automaticamente a uma playlist do Spotify — uma playlist por rádio.
 Começou com a **Rádio Voz de Alenquer**, mas qualquer rádio com stream online serve:
 basta acrescentar uma entrada ao `config.yaml`.
 
+## Como usar (guia rápido)
+
+Em 10 minutos, num Mac, Linux ou Raspberry Pi:
+
+```bash
+# 1. Descarregar o projeto e instalar
+git clone https://github.com/josenunesmartins/radio-to-spotify.git
+cd radio-to-spotify
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
+# 2. Criar os ficheiros de configuração a partir dos exemplos
+cp config.example.yaml config.yaml
+cp .env.example .env
+```
+
+3. **Criar a app no Spotify** em <https://developer.spotify.com/dashboard>
+   (Redirect URI: `http://127.0.0.1:8888/callback`, API: *Web API*) e copiar o
+   **Client ID** e o **Client Secret** para o ficheiro `.env`.
+   → Passo a passo em [Criar a app no Spotify](#1-criar-a-app-no-spotify-uma-vez).
+
+```bash
+# 4. Autorizar o acesso à tua conta Spotify (só uma vez)
+python -m radio2spotify login
+
+# 5. Confirmar que a rádio responde e ver o que está a tocar
+python -m radio2spotify check
+
+# 6. Ensaio: deteta e procura no Spotify, mas não adiciona nada
+python -m radio2spotify run --once --dry-run
+
+# 7. Arrancar a sério (Ctrl+C para parar)
+python -m radio2spotify run
+
+# Ver as últimas músicas detetadas
+python -m radio2spotify history
+```
+
+8. **Deixar a correr sempre:** ver [Pôr a correr 24h por dia](#pôr-a-correr-24h-por-dia)
+   (Docker ou serviço systemd).
+
+### Comandos
+
+| Comando | O que faz |
+|---|---|
+| `login` | Autoriza o acesso à tua conta Spotify e guarda o token (uma vez) |
+| `check` | Testa os streams e mostra o que está a tocar em cada rádio |
+| `run` | Arranca o serviço para todas as rádios ativas |
+| `run --once` | Faz um único ciclo e sai |
+| `run --dry-run` | Procura as músicas no Spotify mas não as adiciona |
+| `run --no-spotify` | Só deteta e regista o que toca, sem usar o Spotify |
+| `run -s "Nome"` | Corre só uma rádio (pode repetir-se) |
+| `history [-n 50]` | Mostra as últimas músicas detetadas e o que lhes aconteceu |
+| `-v` | Mais detalhe nos logs (vai antes do comando: `-v run`) |
+| `-c ficheiro.yaml` | Usa outro ficheiro de configuração |
+
+No histórico, o estado de cada música é: `added` (adicionada), `already_in_playlist`
+(já lá estava), `not_found` (não encontrada no Spotify) ou `dry_run` (ensaio).
+
 ## Como funciona
 
 ```
@@ -43,7 +102,7 @@ Cada rádio corre na sua própria thread; um erro numa rádio não afeta as outr
 ## Instalação
 
 ```bash
-git clone https://github.com/<o-teu-utilizador>/radio-to-spotify.git
+git clone https://github.com/josenunesmartins/radio-to-spotify.git
 cd radio-to-spotify
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
