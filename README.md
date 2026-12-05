@@ -25,7 +25,7 @@ cp .env.example .env
 3. **Criar a app no Spotify** em <https://developer.spotify.com/dashboard>
    (Redirect URI: `http://127.0.0.1:8888/callback`, API: *Web API*) e copiar o
    **Client ID** e o **Client Secret** para o ficheiro `.env`.
-   → Passo a passo em [Criar a app no Spotify](#1-criar-a-app-no-spotify-uma-vez).
+   → Passo a passo completo em [docs/spotify-app.md](docs/spotify-app.md).
 
 ```bash
 # 4. Autorizar o acesso à tua conta Spotify (só uma vez)
@@ -111,6 +111,11 @@ cp .env.example .env
 ```
 
 ### 1. Criar a app no Spotify (uma vez)
+
+📄 **Guia completo, campo a campo, com as permissões pedidas e a resolução de problemas:
+[docs/spotify-app.md](docs/spotify-app.md)**
+
+Resumo:
 
 1. Vai a <https://developer.spotify.com/dashboard> e entra com a tua conta.
 2. **Create app** — nome à escolha (ex.: *radio-to-spotify*).
