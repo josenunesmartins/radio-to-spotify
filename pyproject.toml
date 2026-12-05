@@ -19,10 +19,10 @@ dependencies = [
 audio = ["shazamio>=0.9,<1; python_version >= '3.10'"]
 
 [project.scripts]
-radio2spotify = "radio2spotify.cli:main"
+radio2spotify = "radio_to_spotify.cli:main"
 
 [tool.setuptools]
-packages = ["radio2spotify"]
+packages = ["radio_to_spotify"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

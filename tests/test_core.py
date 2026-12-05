@@ -3,12 +3,12 @@ from pathlib import Path
 
 import pytest
 
-from radio2spotify.config import ConfigError, load_settings
-from radio2spotify.history import History
-from radio2spotify.song import Song, clean_for_search, fix_mojibake, normalize, parse_stream_title
-from radio2spotify.spotify_client import TrackMatch, _score
-from radio2spotify.stream import parse_icy_metadata
-from radio2spotify.worker import StationWorker
+from radio_to_spotify.config import ConfigError, load_settings
+from radio_to_spotify.history import History
+from radio_to_spotify.song import Song, clean_for_search, fix_mojibake, normalize, parse_stream_title
+from radio_to_spotify.spotify_client import TrackMatch, _score
+from radio_to_spotify.stream import parse_icy_metadata
+from radio_to_spotify.worker import StationWorker
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -111,8 +111,8 @@ class FakeSpotify:
 
 
 def _worker(tmp_path, monkeypatch, titles, spotify, **station_kw):
-    from radio2spotify import worker as worker_mod
-    from radio2spotify.config import Station
+    from radio_to_spotify import worker as worker_mod
+    from radio_to_spotify.config import Station
 
     it = iter(titles)
     monkeypatch.setattr(worker_mod, "read_icy_title", lambda url: next(it))
@@ -145,7 +145,7 @@ def test_worker_not_found(tmp_path, monkeypatch):
 # ---------- autenticação só por variáveis de ambiente ----------
 
 def test_spotify_requires_env_vars(monkeypatch):
-    from radio2spotify import spotify_client as sc
+    from radio_to_spotify import spotify_client as sc
 
     for var in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REFRESH_TOKEN"):
         monkeypatch.delenv(var, raising=False)
@@ -160,7 +160,7 @@ def test_spotify_requires_env_vars(monkeypatch):
 def test_spotify_token_stays_in_memory(monkeypatch, tmp_path):
     from unittest import mock
 
-    from radio2spotify import spotify_client as sc
+    from radio_to_spotify import spotify_client as sc
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SPOTIFY_CLIENT_ID", "id")
@@ -180,7 +180,7 @@ def test_spotify_token_stays_in_memory(monkeypatch, tmp_path):
 # ---------- funcionar a partir de qualquer pasta ----------
 
 def test_find_config_order(monkeypatch, tmp_path):
-    from radio2spotify import config as cfg
+    from radio_to_spotify import config as cfg
 
     monkeypatch.delenv("R2S_CONFIG", raising=False)
     monkeypatch.chdir(tmp_path)
@@ -206,7 +206,7 @@ def test_data_dir_next_to_config(monkeypatch, tmp_path):
 
 
 def test_station_slug_without_accents():
-    from radio2spotify.config import Station
+    from radio_to_spotify.config import Station
 
     assert Station(name="Rádio Voz de Alenquer", stream_url="x", playlist="p").slug \
         == "radio-voz-de-alenquer"

@@ -13,3 +13,11 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements-dev.txt
       - run: pytest -q
+      - run: bash -n radio2spotify
+      - name: modo local e --install (utilizador)
+        run: |
+          ./radio2spotify --paths
+          ./radio2spotify --version
+          ./radio2spotify --install
+          ~/.local/bin/radio2spotify --paths
+          ~/.local/bin/radio2spotify --uninstall

@@ -85,7 +85,8 @@ Depois confirma com `history | tail -5` que as linhas com os valores não aparec
 
 ### 4. Fazer o login
 
-No terminal (em qualquer pasta, se criaste o link `radio2spotify` — ver o README):
+No terminal — na pasta do projeto (`./radio2spotify login`) ou, se instalaste com
+`--install` / `--install-system`, em qualquer pasta:
 
 ```bash
 radio2spotify login
@@ -129,9 +130,10 @@ Nunca num ficheiro do projeto. Algumas opções:
 
 - **Docker:** exporta-as no terminal antes de `docker compose up`; o
   `docker-compose.yml` passa-as ao contentor.
-- **systemd:** `deploy/install-service.sh` pede as três variáveis sem as mostrar e
-  guarda-as num ficheiro do sistema legível só pelo root (para as mudar:
-  `deploy/install-service.sh --credentials`).
+- **Serviço** (depois de `--install` ou `--install-system`):
+  `radio2spotify --enable-service` pede as três variáveis sem as mostrar e guarda-as
+  num ficheiro com permissões 600 que só o systemd lê ao arrancar o serviço. Para as
+  mudar: `radio2spotify --service-credentials`.
 - **macOS:** guarda-as no Keychain e lê-as quando precisas. Com `-w` no fim e sem
   valor, o `security` pede o segredo sem o mostrar, por isso ele nunca chega ao
   histórico:
@@ -183,7 +185,8 @@ Para outra pessoa usar a tua app:
 
 1. Na página da app, abre **User Management**.
 2. Adiciona o nome e o **email da conta Spotify** dessa pessoa.
-3. Essa pessoa faz o seu próprio `login` e usa o seu próprio `SPOTIFY_REFRESH_TOKEN`.
+3. Essa pessoa faz o seu próprio `login` e usa o seu próprio `SPOTIFY_REFRESH_TOKEN`
+   (por exemplo, com a sua própria instalação `--install`).
 
 Em alternativa, cada pessoa cria a sua própria app seguindo este guia.
 

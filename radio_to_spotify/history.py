@@ -26,11 +26,21 @@ CREATE INDEX IF NOT EXISTS idx_plays_station ON plays(station, played_at);
 
 
 class History:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, readonly: bool = False):
+        self._lock = threading.Lock()
+        if readonly:
+            # Só leitura: permite consultar o histórico de um serviço que corre com
+            # outro utilizador (instalação de sistema), sem precisar de escrever.
+            if not path.exists():
+                self._conn = sqlite3.connect(":memory:", check_same_thread=False)
+                self._conn.executescript(SCHEMA)
+            else:
+                self._conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro",
+                                             uri=True, check_same_thread=False)
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         self._conn.executescript(SCHEMA)
-        self._lock = threading.Lock()
 
     def last_song_key(self, station: str) -> str | None:
         with self._lock:
