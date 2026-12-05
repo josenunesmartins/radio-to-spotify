@@ -54,7 +54,7 @@ class EnvTokenCache(MemoryCacheHandler):
         if self._initial_refresh_token and new_rt and new_rt != self._initial_refresh_token:
             log.warning(
                 "O Spotify emitiu um refresh token novo. Atualiza a variável de ambiente "
-                "SPOTIFY_REFRESH_TOKEN (corre 'python -m radio2spotify login') antes do "
+                "SPOTIFY_REFRESH_TOKEN (corre 'radio2spotify login') antes do "
                 "próximo arranque."
             )
             self._initial_refresh_token = new_rt
@@ -111,7 +111,7 @@ class SpotifyPlaylists:
         if not auth.validate_token(auth.cache_handler.get_cached_token()):
             raise RuntimeError(
                 "O SPOTIFY_REFRESH_TOKEN não é válido. Gera um novo com: "
-                "python -m radio2spotify login"
+                "radio2spotify login"
             )
         self.sp = spotipy.Spotify(auth_manager=auth, requests_timeout=20, retries=3)
         self._lock = threading.Lock()

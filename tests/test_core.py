@@ -175,3 +175,38 @@ def test_spotify_token_stays_in_memory(monkeypatch, tmp_path):
     token = client.sp.auth_manager.cache_handler.get_cached_token()
     assert token["access_token"] == "AT" and token["refresh_token"] == "rt"
     assert list(tmp_path.iterdir()) == []  # nada escrito em disco
+
+
+# ---------- funcionar a partir de qualquer pasta ----------
+
+def test_find_config_order(monkeypatch, tmp_path):
+    from radio2spotify import config as cfg
+
+    monkeypatch.delenv("R2S_CONFIG", raising=False)
+    monkeypatch.chdir(tmp_path)
+    # sem config na pasta atual -> pasta do projeto
+    assert cfg.find_config() == cfg.PROJECT_DIR / "config.yaml"
+    # config na pasta atual
+    (tmp_path / "config.yaml").write_text("x")
+    assert cfg.find_config() == tmp_path / "config.yaml"
+    # R2S_CONFIG ganha a tudo
+    monkeypatch.setenv("R2S_CONFIG", "/algures/outro.yaml")
+    assert str(cfg.find_config()) == "/algures/outro.yaml"
+
+
+def test_data_dir_next_to_config(monkeypatch, tmp_path):
+    monkeypatch.delenv("R2S_DATA_DIR", raising=False)
+    proj = tmp_path / "qualquer pasta"
+    proj.mkdir()
+    (proj / "config.yaml").write_text(
+        "stations:\n  - name: X\n    stream_url: http://x\n    playlist: p\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)  # chamado de outra pasta
+    settings = load_settings(proj / "config.yaml")
+    assert settings.database_path == proj / "data" / "history.sqlite3"
+
+
+def test_station_slug_without_accents():
+    from radio2spotify.config import Station
+
+    assert Station(name="Rádio Voz de Alenquer", stream_url="x", playlist="p").slug \
+        == "radio-voz-de-alenquer"

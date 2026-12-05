@@ -10,7 +10,7 @@ import sys
 import threading
 
 from . import __version__
-from .config import ConfigError, Settings, Station, load_settings
+from .config import ConfigError, Settings, Station, find_config, load_settings
 from .history import History
 from .recognize import build_recognizer, shazam_available
 from .stream import ffmpeg_available, read_icy_title
@@ -139,7 +139,7 @@ def cmd_check(args, settings: Settings) -> int:
     for var in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REFRESH_TOKEN"):
         print(f"   {var}: {'definida' if os.environ.get(var) else 'EM FALTA'}")
     if not os.environ.get("SPOTIFY_REFRESH_TOKEN"):
-        print("   -> gera o SPOTIFY_REFRESH_TOKEN com: python -m radio2spotify login")
+        print("   -> gera o SPOTIFY_REFRESH_TOKEN com: radio2spotify login")
     return 0 if ok else 1
 
 
@@ -158,8 +158,9 @@ def main(argv: list[str] | None = None) -> int:
         prog="radio2spotify",
         description="Ouve rádios, deteta as músicas e adiciona-as a playlists do Spotify.",
     )
-    parser.add_argument("-c", "--config", default=os.environ.get("R2S_CONFIG", "config.yaml"),
-                        help="ficheiro de configuração (por omissão: config.yaml)")
+    parser.add_argument("-c", "--config", default=None,
+                        help="ficheiro de configuração (por omissão: $R2S_CONFIG, ou "
+                             "config.yaml na pasta atual, ou na pasta do projeto)")
     parser.add_argument("-v", "--verbose", action="store_true", help="mais detalhe nos logs")
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -184,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     _setup_logging(args.verbose)
     try:
-        settings = load_settings(args.config)
+        settings = load_settings(args.config or find_config())
         handler = {"login": cmd_login, "run": cmd_run,
                    "check": cmd_check, "history": cmd_history}[args.command]
         return handler(args, settings)
