@@ -1,4 +1,4 @@
+# Dependências base — chegam para rádios que enviam o título no stream (ex.: Voz de Alenquer).
 spotipy>=2.26,<3      # 2.26+ já usa os endpoints de playlists de 2026 (/items, /me/playlists)
-shazamio>=0.9,<1
 PyYAML>=6,<7
 requests>=2.31,<3

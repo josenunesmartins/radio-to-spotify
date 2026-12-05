@@ -8,13 +8,15 @@ version = "0.1.0"
 description = "Ouve rádios, deteta as músicas e adiciona-as a playlists do Spotify."
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.10"
+requires-python = ">=3.9"
 dependencies = [
   "spotipy>=2.26,<3",
-  "shazamio>=0.9,<1",
   "PyYAML>=6,<7",
   "requests>=2.31,<3",
 ]
+
+[project.optional-dependencies]
+audio = ["shazamio>=0.9,<1; python_version >= '3.10'"]
 
 [project.scripts]
 radio2spotify = "radio2spotify.cli:main"

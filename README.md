@@ -16,6 +16,8 @@ git clone https://github.com/josenunesmartins/radio-to-spotify.git
 cd radio-to-spotify
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+# opcional, só para rádios que não enviam o título no stream (Python 3.10+):
+# pip install -r requirements-audio.txt
 
 # 2. Criar a configuração das rádios a partir do exemplo
 cp config.example.yaml config.yaml
@@ -100,7 +102,7 @@ Cada rádio corre na sua própria thread; um erro numa rádio não afeta as outr
 
 ## Requisitos
 
-- Python 3.10+
+- Python 3.9+ (3.10+ se quiseres o reconhecimento de áudio com o Shazam)
 - `ffmpeg` (só necessário para o reconhecimento de áudio)
 - Uma conta **Spotify Premium** — desde fevereiro de 2026, as apps em
   *Development Mode* exigem que o dono da app tenha Premium.
@@ -292,6 +294,11 @@ Environment=SPOTIFY_REFRESH_TOKEN=...
 4. Reinicia o serviço.
 
 ## Notas
+
+- **Reconhecimento de áudio é opcional.** O `requirements.txt` instala só o necessário para
+  rádios que enviam o título no stream, como a Voz de Alenquer. Para rádios que não o enviam,
+  instala também `pip install -r requirements-audio.txt` (precisa de Python 3.10+) ou usa
+  `recognizer: audd`. Sem nenhum dos dois, o programa avisa e usa só o título do stream.
 
 - **Shazam:** o shazamio usa um serviço não oficial do Shazam. Funciona bem para uso
   pessoal, mas pode deixar de funcionar se o Shazam mudar alguma coisa; nesse caso usa
