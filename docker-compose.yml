@@ -3,7 +3,14 @@ services:
     build: .
     container_name: radio2spotify
     restart: unless-stopped
-    env_file: .env
+    # Os segredos passam do ambiente de quem corre o "docker compose" para o contentor.
+    # Não ficam escritos em nenhum ficheiro do projeto.
+    environment:
+      - SPOTIFY_CLIENT_ID
+      - SPOTIFY_CLIENT_SECRET
+      - SPOTIFY_REFRESH_TOKEN
+      - SPOTIFY_REDIRECT_URI
+      - AUDD_API_TOKEN
     volumes:
       - ./config.yaml:/config/config.yaml:ro
       - ./data:/data

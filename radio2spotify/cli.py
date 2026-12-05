@@ -8,7 +8,6 @@ import os
 import signal
 import sys
 import threading
-from pathlib import Path
 
 from . import __version__
 from .config import ConfigError, Settings, Station, load_settings
@@ -56,8 +55,11 @@ def _recognizer_for(station: Station, settings: Settings):
 def cmd_login(args, settings: Settings) -> int:
     from .spotify_client import interactive_login
 
-    user = interactive_login(settings.spotify_cache_path)
-    print(f"\nLogin feito como: {user}. Token guardado em {settings.spotify_cache_path}")
+    user, refresh_token = interactive_login()
+    print(f"\nLogin feito como: {user}.")
+    print("\nO token NÃO foi guardado em nenhum ficheiro. Define-o como variável de ambiente:\n")
+    print(f"   export SPOTIFY_REFRESH_TOKEN='{refresh_token}'\n")
+    print("Trata-o como uma palavra-passe: dá acesso às tuas playlists.")
     return 0
 
 
@@ -68,7 +70,7 @@ def cmd_run(args, settings: Settings) -> int:
     spotify = None
     if not args.no_spotify:
         from .spotify_client import SpotifyPlaylists
-        spotify = SpotifyPlaylists(settings.spotify_cache_path)
+        spotify = SpotifyPlaylists()
 
     history = History(settings.database_path)
     stop = threading.Event()
@@ -124,8 +126,11 @@ def cmd_check(args, settings: Settings) -> int:
         except Exception as exc:
             ok = False
             print(f"   ERRO a ligar ao stream: {exc}")
-    token = Path(settings.spotify_cache_path)
-    print(f"\nSpotify: {'login feito' if token.exists() else 'falta login (python -m radio2spotify login)'}")
+    print("\nVariáveis de ambiente do Spotify:")
+    for var in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REFRESH_TOKEN"):
+        print(f"   {var}: {'definida' if os.environ.get(var) else 'EM FALTA'}")
+    if not os.environ.get("SPOTIFY_REFRESH_TOKEN"):
+        print("   -> gera o SPOTIFY_REFRESH_TOKEN com: python -m radio2spotify login")
     return 0 if ok else 1
 
 
