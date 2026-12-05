@@ -11,13 +11,16 @@ basta acrescentar uma entrada ao `config.yaml`.
 Em 10 minutos, num Mac, Linux ou Raspberry Pi:
 
 ```bash
-# 1. Descarregar o projeto e instalar
+# 1. Descarregar o projeto e instalar — na pasta que quiseres (ex.: ~/src)
 git clone https://github.com/josenunesmartins/radio-to-spotify.git
 cd radio-to-spotify
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 # opcional, só para rádios que não enviam o título no stream (Python 3.10+):
-# pip install -r requirements-audio.txt
+# .venv/bin/pip install -r requirements-audio.txt
+
+# Comando "radio2spotify" disponível em qualquer pasta (uma vez):
+mkdir -p ~/.local/bin && ln -sf "$PWD/bin/radio2spotify" ~/.local/bin/radio2spotify
 
 # 2. Criar a configuração das rádios a partir do exemplo
 cp config.example.yaml config.yaml
@@ -35,21 +38,21 @@ export SPOTIFY_CLIENT_SECRET='...'
 
 # 4. Autorizar o acesso à tua conta Spotify (só uma vez).
 #    No fim mostra o SPOTIFY_REFRESH_TOKEN, que defines também como variável:
-python -m radio2spotify login
+radio2spotify login
 export SPOTIFY_REFRESH_TOKEN='...'
 set -o history          # volta a ligar o histórico
 
 # 5. Confirmar que a rádio responde e ver o que está a tocar
-python -m radio2spotify check
+radio2spotify check
 
 # 6. Ensaio: deteta e procura no Spotify, mas não adiciona nada
-python -m radio2spotify run --once --dry-run
+radio2spotify run --once --dry-run
 
 # 7. Arrancar a sério (Ctrl+C para parar)
-python -m radio2spotify run
+radio2spotify run
 
 # Ver as últimas músicas detetadas
-python -m radio2spotify history
+radio2spotify history
 ```
 
 8. **Deixar a correr sempre:** ver [Pôr a correr 24h por dia](#pôr-a-correr-24h-por-dia)
@@ -112,10 +115,26 @@ Cada rádio corre na sua própria thread; um erro numa rádio não afeta as outr
 ```bash
 git clone https://github.com/josenunesmartins/radio-to-spotify.git
 cd radio-to-spotify
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 cp config.example.yaml config.yaml
+mkdir -p ~/.local/bin && ln -sf "$PWD/bin/radio2spotify" ~/.local/bin/radio2spotify
 ```
+
+### Pasta de instalação e comando `radio2spotify`
+
+O projeto pode ficar em **qualquer pasta** (`~/radio-to-spotify`, `~/src/radio-to-spotify`,
+`/opt/radio-to-spotify`, ...). Nenhum ficheiro tem caminhos fixos.
+
+- `bin/radio2spotify` descobre sozinho onde o projeto está e usa o Python do `.venv`
+  dessa pasta. O link em `~/.local/bin` permite chamá-lo de qualquer pasta como
+  `radio2spotify`. (Se o comando não for encontrado, abre um terminal novo ou acrescenta
+  `export PATH="$HOME/.local/bin:$PATH"` ao `~/.bashrc`.)
+- O `config.yaml` é procurado por esta ordem: opção `-c`, variável `R2S_CONFIG`,
+  `config.yaml` na pasta atual, `config.yaml` na pasta do projeto.
+- O histórico fica na pasta `data/` ao lado do `config.yaml` (ou em `R2S_DATA_DIR`).
+- Se mudares o projeto de pasta, refaz o link e volta a correr
+  `deploy/install-service.sh` se usares o serviço.
 
 ### Credenciais: só variáveis de ambiente
 
@@ -134,7 +153,7 @@ As credenciais **nunca** ficam guardadas em ficheiros do projeto — nem `.env`,
 Durante a execução, o access token do Spotify (válido ~1 hora) vive só em memória e é
 renovado automaticamente a partir do `SPOTIFY_REFRESH_TOKEN`.
 
-`python -m radio2spotify check` diz-te que variáveis estão definidas e quais faltam.
+`radio2spotify check` diz-te que variáveis estão definidas e quais faltam.
 
 #### Definir as variáveis sem as deixar no histórico do terminal
 
@@ -190,7 +209,7 @@ Resumo:
 ### 2. Fazer login (uma vez)
 
 ```bash
-python -m radio2spotify login
+radio2spotify login
 ```
 
 Aparece um endereço: abre-o no browser (pode ser noutro computador ou no telemóvel),
@@ -235,10 +254,10 @@ de variáveis de ambiente.
 ### 4. Testar e arrancar
 
 ```bash
-python -m radio2spotify check                 # testa streams e mostra o que está a tocar
-python -m radio2spotify run --once --dry-run  # um ciclo, procura no Spotify mas não adiciona
-python -m radio2spotify run                   # arranca a sério (Ctrl+C para parar)
-python -m radio2spotify history               # últimas músicas detetadas
+radio2spotify check                 # testa streams e mostra o que está a tocar
+radio2spotify run --once --dry-run  # um ciclo, procura no Spotify mas não adiciona
+radio2spotify run                   # arranca a sério (Ctrl+C para parar)
+radio2spotify history               # últimas músicas detetadas
 ```
 
 Opções úteis: `-s "Rádio Voz de Alenquer"` para correr só uma rádio, `-v` para mais detalhe,
@@ -264,33 +283,39 @@ docker compose logs -f
 
 (O `login` também pode ser feito no contentor: `docker compose run --rm radio2spotify login`.)
 
-### Opção B — systemd (Linux / Raspberry Pi)
+### Opção B — serviço systemd (Linux / Raspberry Pi)
+
+Na pasta do projeto, onde quer que esteja:
 
 ```bash
-sudo cp deploy/radio2spotify.service /etc/systemd/system/
-sudo nano /etc/systemd/system/radio2spotify.service   # ajustar User e caminhos
-sudo systemctl edit radio2spotify                       # definir as variáveis (ver abaixo)
-sudo systemctl daemon-reload
-sudo systemctl enable --now radio2spotify
-journalctl -u radio2spotify -f
+deploy/install-service.sh
 ```
 
-No editor do `systemctl edit` escreve as variáveis do serviço (o override fica em
-`/etc/systemd/system/`, legível só pelo root, fora do projeto):
+O script:
 
-```ini
-[Service]
-Environment=SPOTIFY_CLIENT_ID=...
-Environment=SPOTIFY_CLIENT_SECRET=...
-Environment=SPOTIFY_REFRESH_TOKEN=...
+1. gera o serviço a partir de `deploy/radio2spotify.service.in` com a **pasta real do
+   projeto** e o **teu utilizador** — nada é escrito à mão nem fica fixo no repositório;
+2. pede o `SPOTIFY_CLIENT_ID`, o `SPOTIFY_CLIENT_SECRET` e o `SPOTIFY_REFRESH_TOKEN` sem
+   os mostrar no ecrã (não ficam no histórico do terminal) e guarda-os em
+   `/etc/systemd/system/radio2spotify.service.d/credentials.conf`, legível só pelo root;
+3. ativa o serviço, que arranca sozinho quando o servidor liga.
+
+```bash
+journalctl -u radio2spotify -f              # ver os logs
+deploy/install-service.sh --print           # ver o serviço que seria gerado, sem instalar
+deploy/install-service.sh --credentials     # mudar as credenciais
+deploy/install-service.sh --uninstall       # remover o serviço
 ```
+
+Para atualizar o programa: `git pull && .venv/bin/pip install -r requirements.txt &&
+sudo systemctl restart radio2spotify`.
 
 ## Adicionar uma rádio
 
 1. Encontra o stream: [dir.xiph.org](https://dir.xiph.org), [radio-browser.info](https://www.radio-browser.info)
    ou o leitor do site da rádio (o endereço costuma acabar em `/stream`, `.mp3` ou `.aac`).
 2. Acrescenta-a ao `config.yaml`.
-3. `python -m radio2spotify check -s "Nome da rádio"` para confirmar.
+3. `radio2spotify check -s "Nome da rádio"` para confirmar.
 4. Reinicia o serviço.
 
 ## Notas

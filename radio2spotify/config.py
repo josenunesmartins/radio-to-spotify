@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -36,7 +37,9 @@ class Station:
 
     @property
     def slug(self) -> str:
-        s = re.sub(r"[^a-z0-9]+", "-", self.name.lower()).strip("-")
+        plain = unicodedata.normalize("NFKD", self.name)
+        plain = "".join(c for c in plain if not unicodedata.combining(c))
+        s = re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")
         return s or "station"
 
 
@@ -45,6 +48,24 @@ class Settings:
     stations: list[Station]
     database_path: Path
     audd_api_token: str | None
+
+
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+
+
+def find_config() -> Path:
+    """Encontra o config.yaml, seja qual for a pasta de onde o programa é chamado.
+
+    Ordem: variável R2S_CONFIG, ./config.yaml (pasta atual), config.yaml na pasta
+    onde o projeto está instalado.
+    """
+    env = os.environ.get("R2S_CONFIG")
+    if env:
+        return Path(env).expanduser()
+    local = Path.cwd() / "config.yaml"
+    if local.exists():
+        return local
+    return PROJECT_DIR / "config.yaml"
 
 
 def _expand_env(value: Any) -> Any:
@@ -87,10 +108,11 @@ def _build_station(raw: dict[str, Any], defaults: dict[str, Any]) -> Station:
 
 def load_settings(config_path: str | Path) -> Settings:
     # Segredos (Spotify, AudD) vêm só de variáveis de ambiente; nunca de ficheiros.
-    config_path = Path(config_path)
+    config_path = Path(config_path).expanduser().resolve()
     if not config_path.exists():
         raise ConfigError(
-            f"Não encontrei {config_path}. Copia config.example.yaml para config.yaml."
+            f"Não encontrei {config_path}. Na pasta do projeto, copia "
+            "config.example.yaml para config.yaml (ou indica outro com -c / R2S_CONFIG)."
         )
     data = _expand_env(yaml.safe_load(config_path.read_text(encoding="utf-8")) or {})
     defaults = data.get("defaults") or {}
@@ -103,7 +125,8 @@ def load_settings(config_path: str | Path) -> Settings:
     if len(names) != len(set(names)):
         raise ConfigError("Há rádios com o mesmo nome; os nomes têm de ser únicos.")
 
-    data_dir = Path(os.environ.get("R2S_DATA_DIR", config_path.parent / "data"))
+    # O histórico fica ao lado do config.yaml, não na pasta de onde se chama o programa.
+    data_dir = Path(os.environ.get("R2S_DATA_DIR", config_path.parent / "data")).expanduser()
     return Settings(
         stations=stations,
         database_path=data_dir / "history.sqlite3",

@@ -1,0 +1,18 @@
+# Modelo do serviço systemd. NÃO o copies à mão: usa deploy/install-service.sh,
+# que substitui @INSTALL_DIR@ e @RUN_USER@ pela pasta e pelo utilizador reais.
+
+[Unit]
+Description=radio-to-spotify — rádio para playlists do Spotify
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@RUN_USER@
+WorkingDirectory=@INSTALL_DIR@
+ExecStart="@INSTALL_DIR@/bin/radio2spotify" run
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

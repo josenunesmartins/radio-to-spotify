@@ -85,10 +85,10 @@ Depois confirma com `history | tail -5` que as linhas com os valores não aparec
 
 ### 4. Fazer o login
 
-No terminal, dentro da pasta do projeto:
+No terminal (em qualquer pasta, se criaste o link `radio2spotify` — ver o README):
 
 ```bash
-python -m radio2spotify login
+radio2spotify login
 ```
 
 1. O comando mostra um endereço. Abre-o no browser — pode ser noutro computador ou
@@ -129,8 +129,9 @@ Nunca num ficheiro do projeto. Algumas opções:
 
 - **Docker:** exporta-as no terminal antes de `docker compose up`; o
   `docker-compose.yml` passa-as ao contentor.
-- **systemd:** `sudo systemctl edit radio2spotify` e acrescenta linhas
-  `Environment=SPOTIFY_CLIENT_ID=...` (fica num override legível só pelo root).
+- **systemd:** `deploy/install-service.sh` pede as três variáveis sem as mostrar e
+  guarda-as num ficheiro do sistema legível só pelo root (para as mudar:
+  `deploy/install-service.sh --credentials`).
 - **macOS:** guarda-as no Keychain e lê-as quando precisas. Com `-w` no fim e sem
   valor, o `security` pede o segredo sem o mostrar, por isso ele nunca chega ao
   histórico:
@@ -150,12 +151,12 @@ Nunca num ficheiro do projeto. Algumas opções:
 - **Gestor de palavras-passe com CLI** (1Password `op`, Bitwarden `bw`, etc.):
   `export SPOTIFY_CLIENT_SECRET="$(op read 'op://Pessoal/radio2spotify/secret')"`.
 
-Para confirmar o que está definido: `python -m radio2spotify check`.
+Para confirmar o que está definido: `radio2spotify check`.
 
 ### 5. Confirmar
 
 ```bash
-python -m radio2spotify run --once --dry-run
+radio2spotify run --once --dry-run
 ```
 
 Deves ver a música que está a tocar e a indicação de que *seria adicionada*. Se
@@ -196,7 +197,7 @@ Em alternativa, cada pessoa cria a sua própria app seguindo este guia.
 | `O SPOTIFY_REFRESH_TOKEN não é válido` | O acesso foi revogado ou o Client Secret mudou. Repete o `login` e atualiza a variável. |
 | `403` ao adicionar músicas ou criar a playlist | A conta dona da app não tem Premium ativo, ou estás a usar uma conta que não está em **User Management**. |
 | `Falta a variável de ambiente ...` | Essa variável não está definida no terminal ou no serviço. Define-a com o histórico desligado (ver o passo 3) ou no Docker/systemd. `check` mostra as que faltam. |
-| Falta `SPOTIFY_REFRESH_TOKEN` | Corre `python -m radio2spotify login` e define a variável que ele mostra. |
+| Falta `SPOTIFY_REFRESH_TOKEN` | Corre `radio2spotify login` e define a variável que ele mostra. |
 | `429` / `QUOTA_EXCEEDED` | Demasiados pedidos. Aumenta o `interval_seconds` no `config.yaml`. |
 
 ## Ligações úteis
