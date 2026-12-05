@@ -44,22 +44,7 @@ class Station:
 class Settings:
     stations: list[Station]
     database_path: Path
-    spotify_cache_path: Path
     audd_api_token: str | None
-
-
-def load_dotenv(path: Path) -> None:
-    """Carrega um ficheiro .env simples (CHAVE=valor) sem sobrepor o ambiente."""
-    if not path.exists():
-        return
-    for raw in path.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        os.environ.setdefault(key, value)
 
 
 def _expand_env(value: Any) -> Any:
@@ -101,10 +86,8 @@ def _build_station(raw: dict[str, Any], defaults: dict[str, Any]) -> Station:
 
 
 def load_settings(config_path: str | Path) -> Settings:
+    # Segredos (Spotify, AudD) vêm só de variáveis de ambiente; nunca de ficheiros.
     config_path = Path(config_path)
-    load_dotenv(config_path.parent / ".env")
-    load_dotenv(Path.cwd() / ".env")
-
     if not config_path.exists():
         raise ConfigError(
             f"Não encontrei {config_path}. Copia config.example.yaml para config.yaml."
@@ -124,8 +107,5 @@ def load_settings(config_path: str | Path) -> Settings:
     return Settings(
         stations=stations,
         database_path=data_dir / "history.sqlite3",
-        spotify_cache_path=Path(
-            os.environ.get("SPOTIFY_CACHE_PATH", data_dir / "spotify-token.json")
-        ),
         audd_api_token=os.environ.get("AUDD_API_TOKEN") or None,
     )

@@ -7,10 +7,8 @@ import os
 import re
 import threading
 from dataclasses import dataclass
-from pathlib import Path
-
 import spotipy
-from spotipy.cache_handler import CacheFileHandler
+from spotipy.cache_handler import MemoryCacheHandler
 from spotipy.oauth2 import SpotifyOAuth
 
 from .song import Song, clean_for_search, normalize, similarity
@@ -34,49 +32,86 @@ class TrackMatch:
         return f"{self.artist} - {self.title}"
 
 
-def build_auth(cache_path: Path, open_browser: bool = False) -> SpotifyOAuth:
-    client_id = os.environ.get("SPOTIFY_CLIENT_ID")
-    client_secret = os.environ.get("SPOTIFY_CLIENT_SECRET")
-    if not client_id or not client_secret:
+class EnvTokenCache(MemoryCacheHandler):
+    """Guarda o token só em memória, a partir de SPOTIFY_REFRESH_TOKEN. Nada vai para disco."""
+
+    def __init__(self, refresh_token: str | None):
+        token_info = None
+        if refresh_token:
+            # expires_at=0 obriga o spotipy a pedir logo um access token novo.
+            token_info = {
+                "access_token": "",
+                "refresh_token": refresh_token,
+                "expires_at": 0,
+                "scope": SCOPES,
+                "token_type": "Bearer",
+            }
+        super().__init__(token_info)
+        self._initial_refresh_token = refresh_token
+
+    def save_token_to_cache(self, token_info):
+        new_rt = (token_info or {}).get("refresh_token")
+        if self._initial_refresh_token and new_rt and new_rt != self._initial_refresh_token:
+            log.warning(
+                "O Spotify emitiu um refresh token novo. Atualiza a variável de ambiente "
+                "SPOTIFY_REFRESH_TOKEN (corre 'python -m radio2spotify login') antes do "
+                "próximo arranque."
+            )
+            self._initial_refresh_token = new_rt
+        super().save_token_to_cache(token_info)
+
+
+def _require_env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
         raise RuntimeError(
-            "Faltam SPOTIFY_CLIENT_ID e SPOTIFY_CLIENT_SECRET (ver README, secção Spotify)."
+            f"Falta a variável de ambiente {name}. Define-a antes de arrancar "
+            "(ver docs/spotify-app.md)."
         )
-    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    return value
+
+
+def build_auth(refresh_token: str | None = None) -> SpotifyOAuth:
+    """Credenciais lidas exclusivamente de variáveis de ambiente."""
     return SpotifyOAuth(
-        client_id=client_id,
-        client_secret=client_secret,
+        client_id=_require_env("SPOTIFY_CLIENT_ID"),
+        client_secret=_require_env("SPOTIFY_CLIENT_SECRET"),
         redirect_uri=os.environ.get("SPOTIFY_REDIRECT_URI", DEFAULT_REDIRECT_URI),
         scope=SCOPES,
-        cache_handler=CacheFileHandler(cache_path=str(cache_path)),
-        open_browser=open_browser,
+        cache_handler=EnvTokenCache(refresh_token),
+        open_browser=False,
     )
 
 
-def interactive_login(cache_path: Path) -> str:
-    """Faz o login uma vez e guarda o token. Funciona também num servidor sem browser."""
-    auth = build_auth(cache_path, open_browser=False)
-    if auth.validate_token(auth.cache_handler.get_cached_token()):
-        log.info("Já existe um token válido em %s", cache_path)
-    else:
-        url = auth.get_authorize_url()
-        print("\n1) Abre este endereço no browser e autoriza o acesso:\n")
-        print(f"   {url}\n")
-        print("2) No fim vais parar a uma página que não abre (127.0.0.1). É normal.")
-        print("   Copia o endereço COMPLETO dessa página e cola-o aqui.\n")
-        redirected = input("Endereço: ").strip()
-        code = auth.parse_response_code(redirected)
-        auth.get_access_token(code, as_dict=False, check_cache=False)
+def interactive_login() -> tuple[str, str]:
+    """Autoriza o acesso e devolve (nome do utilizador, refresh token).
+
+    O token não é guardado em lado nenhum: é mostrado para o definires como
+    variável de ambiente SPOTIFY_REFRESH_TOKEN.
+    """
+    auth = build_auth()
+    url = auth.get_authorize_url()
+    print("\n1) Abre este endereço no browser e autoriza o acesso:\n")
+    print(f"   {url}\n")
+    print("2) No fim vais parar a uma página que não abre (127.0.0.1). É normal.")
+    print("   Copia o endereço COMPLETO dessa página e cola-o aqui.\n")
+    redirected = input("Endereço: ").strip()
+    code = auth.parse_response_code(redirected)
+    token_info = auth.get_access_token(code, as_dict=True, check_cache=False)
     sp = spotipy.Spotify(auth_manager=auth)
     me = sp.current_user()
-    return me.get("display_name") or me["id"]
+    return me.get("display_name") or me["id"], token_info["refresh_token"]
 
 
 class SpotifyPlaylists:
-    def __init__(self, cache_path: Path):
-        auth = build_auth(cache_path, open_browser=False)
+    def __init__(self):
+        for var in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET"):
+            _require_env(var)
+        auth = build_auth(_require_env("SPOTIFY_REFRESH_TOKEN"))
         if not auth.validate_token(auth.cache_handler.get_cached_token()):
             raise RuntimeError(
-                "Ainda não há login no Spotify. Corre primeiro: python -m radio2spotify login"
+                "O SPOTIFY_REFRESH_TOKEN não é válido. Gera um novo com: "
+                "python -m radio2spotify login"
             )
         self.sp = spotipy.Spotify(auth_manager=auth, requests_timeout=20, retries=3)
         self._lock = threading.Lock()

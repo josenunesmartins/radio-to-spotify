@@ -4,8 +4,9 @@ O radio-to-spotify precisa de autorização para mexer nas tuas playlists. O Spo
 dá essa autorização a "apps" registadas no portal de programadores. É gratuito, faz-se
 uma única vez e demora uns 5 minutos.
 
-No fim vais ter dois valores — o **Client ID** e o **Client Secret** — que ficam no
-ficheiro `.env` do projeto.
+No fim vais ter três valores — o **Client ID**, o **Client Secret** e o **refresh
+token** — que defines como **variáveis de ambiente**. O programa não lê credenciais de
+nenhum ficheiro (nem `.env`, nem `config.yaml`) e não grava o token em disco.
 
 ## Antes de começar
 
@@ -38,8 +39,9 @@ Clica em **Create app** e preenche:
 
 Aceita os termos e clica em **Save**.
 
-> **Atenção ao Redirect URI.** Tem de ser exatamente igual ao do ficheiro `.env`
-> (`SPOTIFY_REDIRECT_URI`), incluindo `http`, a porta `8888` e o `/callback` sem barra
+> **Atenção ao Redirect URI.** Tem de ser exatamente igual ao que o programa usa
+> (por omissão `http://127.0.0.1:8888/callback`, ou o da variável
+> `SPOTIFY_REDIRECT_URI` se a definires), incluindo `http`, a porta `8888` e o `/callback` sem barra
 > no fim. O Spotify já não aceita `localhost`: usa `127.0.0.1`.
 > Esse endereço não precisa de existir nem de ter nada a correr — serve apenas para o
 > Spotify te devolver o código de autorização no passo de login.
@@ -49,18 +51,16 @@ Aceita os termos e clica em **Save**.
 1. Na página da app, abre **Settings**.
 2. Copia o **Client ID**.
 3. Clica em **View client secret** e copia o **Client Secret**.
-4. Cola os dois no ficheiro `.env` do projeto:
+4. Define os dois como variáveis de ambiente, no terminal onde vais correr o programa:
 
-```dotenv
-SPOTIFY_CLIENT_ID=o_teu_client_id
-SPOTIFY_CLIENT_SECRET=o_teu_client_secret
-SPOTIFY_REDIRECT_URI=http://127.0.0.1:8888/callback
+```bash
+export SPOTIFY_CLIENT_ID='o_teu_client_id'
+export SPOTIFY_CLIENT_SECRET='o_teu_client_secret'
 ```
 
-> O **Client Secret** é uma palavra-passe. Não o publiques, não o ponhas no
-> `config.yaml` e não faças commit do `.env` (o `.gitignore` do projeto já o exclui).
-> Se achares que ficou exposto, em **Settings** podes gerar um novo
-> (**Rotate client secret**) e atualizar o `.env`.
+> O **Client Secret** é uma palavra-passe. Não o escrevas em ficheiros do projeto nem o
+> publiques. Se achares que ficou exposto, em **Settings** podes gerar um novo
+> (**Rotate client secret**), atualizar a variável e repetir o `login`.
 
 ### 4. Fazer o login
 
@@ -79,9 +79,46 @@ python -m radio2spotify login
 4. Copia o endereço completo dessa página (a barra de endereço inteira) e cola-o no
    terminal.
 
-Se correr bem, aparece `Login feito como: <o teu nome>`. O token fica guardado em
-`data/spotify-token.json` e renova-se automaticamente — não precisas de repetir este
-passo, a não ser que apagues esse ficheiro ou revogues o acesso.
+Se correr bem, aparece `Login feito como: <o teu nome>` e uma linha
+`export SPOTIFY_REFRESH_TOKEN='...'`. O token **não é guardado em nenhum ficheiro**:
+copia essa linha e corre-a no terminal (ou põe o valor no ambiente do serviço — ver
+abaixo).
+
+```bash
+export SPOTIFY_REFRESH_TOKEN='o_token_que_apareceu'
+```
+
+#### Como funciona a autenticação
+
+| Valor | Para que serve | Onde vive |
+|---|---|---|
+| Client ID + Client Secret | Identificam a app perante o Spotify | Variáveis de ambiente |
+| Refresh token | Autorização permanente para mexer nas tuas playlists | Variável de ambiente `SPOTIFY_REFRESH_TOKEN` |
+| Access token | Usado em cada pedido; expira ao fim de ~1 hora | Só em memória, renovado sozinho |
+
+O refresh token não expira com o tempo. Só precisas de repetir o `login` se revogares o
+acesso, mudares o Client Secret, ou se o programa avisar nos logs que o Spotify emitiu
+um refresh token novo.
+
+#### Onde pôr as variáveis para não as escrever sempre
+
+Nunca num ficheiro do projeto. Algumas opções:
+
+- **Docker:** exporta-as no terminal antes de `docker compose up`; o
+  `docker-compose.yml` passa-as ao contentor.
+- **systemd:** `sudo systemctl edit radio2spotify` e acrescenta linhas
+  `Environment=SPOTIFY_CLIENT_ID=...` (fica num override legível só pelo root).
+- **macOS:** guarda-as no Keychain e lê-as quando precisas:
+
+  ```bash
+  security add-generic-password -a "$USER" -s radio2spotify-secret -w 'o_teu_client_secret'
+  export SPOTIFY_CLIENT_SECRET="$(security find-generic-password -s radio2spotify-secret -w)"
+  ```
+
+- **Gestor de palavras-passe com CLI** (1Password `op`, Bitwarden `bw`, etc.):
+  `export SPOTIFY_CLIENT_SECRET="$(op read 'op://Pessoal/radio2spotify/secret')"`.
+
+Para confirmar o que está definido: `python -m radio2spotify check`.
 
 ### 5. Confirmar
 
@@ -113,7 +150,7 @@ Para outra pessoa usar a tua app:
 
 1. Na página da app, abre **User Management**.
 2. Adiciona o nome e o **email da conta Spotify** dessa pessoa.
-3. Essa pessoa faz o seu próprio `login` (com um `.env` e uma pasta `data/` próprios).
+3. Essa pessoa faz o seu próprio `login` e usa o seu próprio `SPOTIFY_REFRESH_TOKEN`.
 
 Em alternativa, cada pessoa cria a sua própria app seguindo este guia.
 
@@ -121,12 +158,13 @@ Em alternativa, cada pessoa cria a sua própria app seguindo este guia.
 
 | Mensagem | Causa e solução |
 |---|---|
-| `INVALID_CLIENT: Invalid redirect URI` | O Redirect URI no `.env` não é igual ao registado na app. Confirma os dois, carácter a carácter. |
-| `INVALID_CLIENT: Invalid client` | Client ID errado ou com espaços a mais no `.env`. |
-| `invalid_client` ao trocar o código | Client Secret errado, ou foi renovado no portal. Copia-o de novo. |
+| `INVALID_CLIENT: Invalid redirect URI` | O Redirect URI registado na app não é `http://127.0.0.1:8888/callback` (ou o valor de `SPOTIFY_REDIRECT_URI`). Confirma os dois, carácter a carácter. |
+| `INVALID_CLIENT: Invalid client` | `SPOTIFY_CLIENT_ID` errado ou com espaços a mais. |
+| `invalid_client` ao trocar o código | `SPOTIFY_CLIENT_SECRET` errado, ou foi renovado no portal. Copia-o de novo. |
+| `O SPOTIFY_REFRESH_TOKEN não é válido` | O acesso foi revogado ou o Client Secret mudou. Repete o `login` e atualiza a variável. |
 | `403` ao adicionar músicas ou criar a playlist | A conta dona da app não tem Premium ativo, ou estás a usar uma conta que não está em **User Management**. |
-| `Faltam SPOTIFY_CLIENT_ID e SPOTIFY_CLIENT_SECRET` | O ficheiro `.env` não existe ou não está na pasta do projeto. Faz `cp .env.example .env` e preenche-o. |
-| `Ainda não há login no Spotify` | Corre `python -m radio2spotify login`. |
+| `Falta a variável de ambiente ...` | Essa variável não está definida no terminal ou no serviço. Faz `export NOME='valor'` (ou define-a no Docker/systemd). `check` mostra as que faltam. |
+| Falta `SPOTIFY_REFRESH_TOKEN` | Corre `python -m radio2spotify login` e define a variável que ele mostra. |
 | `429` / `QUOTA_EXCEEDED` | Demasiados pedidos. Aumenta o `interval_seconds` no `config.yaml`. |
 
 ## Ligações úteis

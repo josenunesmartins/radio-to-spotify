@@ -140,3 +140,38 @@ def test_worker_not_found(tmp_path, monkeypatch):
     w.run_once()
     assert sp.added == []
     assert history.recent(1)[0][4] == "not_found"
+
+
+# ---------- autenticação só por variáveis de ambiente ----------
+
+def test_spotify_requires_env_vars(monkeypatch):
+    from radio2spotify import spotify_client as sc
+
+    for var in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET", "SPOTIFY_REFRESH_TOKEN"):
+        monkeypatch.delenv(var, raising=False)
+    with pytest.raises(RuntimeError, match="SPOTIFY_CLIENT_ID"):
+        sc.SpotifyPlaylists()
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "id")
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "secret")
+    with pytest.raises(RuntimeError, match="SPOTIFY_REFRESH_TOKEN"):
+        sc.SpotifyPlaylists()
+
+
+def test_spotify_token_stays_in_memory(monkeypatch, tmp_path):
+    from unittest import mock
+
+    from radio2spotify import spotify_client as sc
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SPOTIFY_CLIENT_ID", "id")
+    monkeypatch.setenv("SPOTIFY_CLIENT_SECRET", "secret")
+    monkeypatch.setenv("SPOTIFY_REFRESH_TOKEN", "rt")
+    resp = mock.Mock()
+    resp.raise_for_status = lambda: None
+    resp.json.return_value = {"access_token": "AT", "expires_in": 3600,
+                              "scope": sc.SCOPES, "token_type": "Bearer"}
+    with mock.patch("requests.Session.post", return_value=resp):
+        client = sc.SpotifyPlaylists()
+    token = client.sp.auth_manager.cache_handler.get_cached_token()
+    assert token["access_token"] == "AT" and token["refresh_token"] == "rt"
+    assert list(tmp_path.iterdir()) == []  # nada escrito em disco

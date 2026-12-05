@@ -17,19 +17,23 @@ cd radio-to-spotify
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 
-# 2. Criar os ficheiros de configuração a partir dos exemplos
+# 2. Criar a configuração das rádios a partir do exemplo
 cp config.example.yaml config.yaml
-cp .env.example .env
 ```
 
 3. **Criar a app no Spotify** em <https://developer.spotify.com/dashboard>
-   (Redirect URI: `http://127.0.0.1:8888/callback`, API: *Web API*) e copiar o
-   **Client ID** e o **Client Secret** para o ficheiro `.env`.
+   (Redirect URI: `http://127.0.0.1:8888/callback`, API: *Web API*) e definir o
+   **Client ID** e o **Client Secret** como variáveis de ambiente.
    → Passo a passo completo em [docs/spotify-app.md](docs/spotify-app.md).
 
 ```bash
-# 4. Autorizar o acesso à tua conta Spotify (só uma vez)
+export SPOTIFY_CLIENT_ID='...'
+export SPOTIFY_CLIENT_SECRET='...'
+
+# 4. Autorizar o acesso à tua conta Spotify (só uma vez).
+#    No fim mostra o SPOTIFY_REFRESH_TOKEN, que defines também como variável:
 python -m radio2spotify login
+export SPOTIFY_REFRESH_TOKEN='...'
 
 # 5. Confirmar que a rádio responde e ver o que está a tocar
 python -m radio2spotify check
@@ -51,7 +55,7 @@ python -m radio2spotify history
 
 | Comando | O que faz |
 |---|---|
-| `login` | Autoriza o acesso à tua conta Spotify e guarda o token (uma vez) |
+| `login` | Autoriza o acesso à tua conta Spotify e mostra o `SPOTIFY_REFRESH_TOKEN` (uma vez) |
 | `check` | Testa os streams e mostra o que está a tocar em cada rádio |
 | `run` | Arranca o serviço para todas as rádios ativas |
 | `run --once` | Faz um único ciclo e sai |
@@ -107,8 +111,26 @@ cd radio-to-spotify
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp config.example.yaml config.yaml
-cp .env.example .env
 ```
+
+### Credenciais: só variáveis de ambiente
+
+As credenciais **nunca** ficam guardadas em ficheiros do projeto — nem `.env`, nem
+`config.yaml`, nem um ficheiro de token. O programa só as lê do ambiente:
+
+| Variável | Obrigatória | O que é |
+|---|---|---|
+| `SPOTIFY_CLIENT_ID` | sim | Identificador da tua app no Spotify |
+| `SPOTIFY_CLIENT_SECRET` | sim | Chave secreta da app |
+| `SPOTIFY_REFRESH_TOKEN` | sim, para `run` | Autorização para mexer nas tuas playlists (dada pelo `login`) |
+| `SPOTIFY_REDIRECT_URI` | não | Por omissão `http://127.0.0.1:8888/callback` |
+| `AUDD_API_TOKEN` | só com `recognizer: audd` | Chave da API do AudD |
+| `R2S_DATA_DIR` | não | Pasta do histórico (por omissão `./data`) |
+
+Durante a execução, o access token do Spotify (válido ~1 hora) vive só em memória e é
+renovado automaticamente a partir do `SPOTIFY_REFRESH_TOKEN`.
+
+`python -m radio2spotify check` diz-te que variáveis estão definidas e quais faltam.
 
 ### 1. Criar a app no Spotify (uma vez)
 
@@ -121,7 +143,8 @@ Resumo:
 2. **Create app** — nome à escolha (ex.: *radio-to-spotify*).
 3. Em **Redirect URIs** põe exatamente: `http://127.0.0.1:8888/callback`
 4. Em **APIs used** escolhe **Web API**.
-5. Copia o **Client ID** e o **Client Secret** para o `.env`.
+5. Define o **Client ID** e o **Client Secret** como variáveis de ambiente:
+   `export SPOTIFY_CLIENT_ID='...'` e `export SPOTIFY_CLIENT_SECRET='...'`.
 
 ### 2. Fazer login (uma vez)
 
@@ -131,11 +154,22 @@ python -m radio2spotify login
 
 Aparece um endereço: abre-o no browser (pode ser noutro computador ou no telemóvel),
 autoriza, e cola aqui o endereço da página para onde foste reencaminhado (a página
-`127.0.0.1` não abre — é normal). O token fica guardado em `data/spotify-token.json`
-e renova-se sozinho; não voltas a fazer login.
+`127.0.0.1` não abre — é normal). No fim, o comando mostra o refresh token — **não o
+guarda em lado nenhum**. Define-o como variável de ambiente:
 
-> O token dá acesso às tuas playlists. Não o partilhes nem o ponhas no Git
-> (o `.gitignore` já exclui a pasta `data/`).
+```bash
+export SPOTIFY_REFRESH_TOKEN='...'
+```
+
+O refresh token não expira com o tempo: só precisas de repetir o `login` se revogares o
+acesso, mudares o Client Secret ou o programa avisar que o Spotify emitiu um novo.
+
+> O refresh token dá acesso às tuas playlists. Trata-o como uma palavra-passe.
+
+Para não teres de fazer `export` sempre que abres um terminal, guarda as variáveis
+no gestor de segredos que já usas (por exemplo, o Keychain do macOS:
+`export SPOTIFY_CLIENT_SECRET="$(security find-generic-password -s radio2spotify-secret -w)"`)
+ou no ambiente do serviço (Docker ou systemd, abaixo) — nunca num ficheiro do projeto.
 
 ### 3. Configurar as rádios
 
@@ -153,7 +187,7 @@ Edita o `config.yaml`. Cada rádio tem:
 | `enabled` | `false` para desligar uma rádio sem a apagar |
 
 Qualquer campo em `defaults:` aplica-se a todas as rádios. Valores `${VARIAVEL}` são lidos
-do ambiente / `.env`.
+de variáveis de ambiente.
 
 ### 4. Testar e arrancar
 
@@ -174,22 +208,36 @@ pequena na cloud. O consumo é mínimo (no modo `metadata` é praticamente zero)
 
 ### Opção A — Docker
 
+O `docker-compose.yml` passa as variáveis do teu ambiente para o contentor, sem as
+escrever em nenhum ficheiro:
+
 ```bash
-python -m radio2spotify login    # fazer o login primeiro, fora do Docker, cria data/spotify-token.json
+export SPOTIFY_CLIENT_ID='...' SPOTIFY_CLIENT_SECRET='...' SPOTIFY_REFRESH_TOKEN='...'
 docker compose up -d --build
 docker compose logs -f
 ```
 
-(Ou faz o login dentro do contentor: `docker compose run --rm radio2spotify login`.)
+(O `login` também pode ser feito no contentor: `docker compose run --rm radio2spotify login`.)
 
 ### Opção B — systemd (Linux / Raspberry Pi)
 
 ```bash
 sudo cp deploy/radio2spotify.service /etc/systemd/system/
 sudo nano /etc/systemd/system/radio2spotify.service   # ajustar User e caminhos
+sudo systemctl edit radio2spotify                       # definir as variáveis (ver abaixo)
 sudo systemctl daemon-reload
 sudo systemctl enable --now radio2spotify
 journalctl -u radio2spotify -f
+```
+
+No editor do `systemctl edit` escreve as variáveis do serviço (o override fica em
+`/etc/systemd/system/`, legível só pelo root, fora do projeto):
+
+```ini
+[Service]
+Environment=SPOTIFY_CLIENT_ID=...
+Environment=SPOTIFY_CLIENT_SECRET=...
+Environment=SPOTIFY_REFRESH_TOKEN=...
 ```
 
 ## Adicionar uma rádio

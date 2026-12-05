@@ -3,7 +3,7 @@
 # Copia este ficheiro para config.yaml e ajusta-o:
 #     cp config.example.yaml config.yaml
 #
-# Valores na forma ${NOME} são lidos de variáveis de ambiente (ou do ficheiro .env),
+# Valores na forma ${NOME} são lidos de variáveis de ambiente,
 # para não guardares segredos neste ficheiro.
 
 # Definições globais (cada rádio pode sobrepor qualquer uma delas)
