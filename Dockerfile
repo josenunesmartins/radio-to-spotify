@@ -5,8 +5,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-audio.txt ./
+RUN pip install --no-cache-dir -r requirements-audio.txt
 COPY radio2spotify ./radio2spotify
 
 RUN useradd --create-home --uid 1000 radio && mkdir -p /data && chown radio /data

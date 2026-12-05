@@ -12,7 +12,7 @@ import threading
 from . import __version__
 from .config import ConfigError, Settings, Station, load_settings
 from .history import History
-from .recognize import build_recognizer
+from .recognize import build_recognizer, shazam_available
 from .stream import ffmpeg_available, read_icy_title
 
 log = logging.getLogger("radio2spotify")
@@ -46,6 +46,12 @@ def _recognizer_for(station: Station, settings: Settings):
     if not ffmpeg_available():
         log.warning("%s: ffmpeg não instalado; o reconhecimento de áudio fica desligado.",
                     station.name)
+        return None
+    if station.recognizer == "shazam" and not shazam_available():
+        log.warning(
+            "%s: o Shazam (shazamio) não está instalado, por isso só é usado o título que a "
+            "rádio envia no stream. Para reconhecer áudio: pip install -r "
+            "requirements-audio.txt (Python 3.10+) ou recognizer: audd.", station.name)
         return None
     return build_recognizer(station.recognizer, settings.audd_api_token)
 

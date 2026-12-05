@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
-from typing import Protocol
+from typing import Optional, Protocol
 
 import requests
 
@@ -70,7 +70,15 @@ class AuddRecognizer:
         return Song(artist=result["artist"], title=result["title"], source=self.name)
 
 
-def build_recognizer(name: str, audd_token: str | None) -> Recognizer:
+def shazam_available() -> bool:
+    try:
+        import shazamio  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def build_recognizer(name: str, audd_token: Optional[str]) -> Recognizer:
     if name == "audd":
         return AuddRecognizer(audd_token or "")
     return ShazamRecognizer()
