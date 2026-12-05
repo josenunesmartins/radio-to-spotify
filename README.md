@@ -27,6 +27,7 @@ cp config.example.yaml config.yaml
    → Passo a passo completo em [docs/spotify-app.md](docs/spotify-app.md).
 
 ```bash
+set +o history          # desliga o histórico: os segredos não ficam no ~/.bash_history
 export SPOTIFY_CLIENT_ID='...'
 export SPOTIFY_CLIENT_SECRET='...'
 
@@ -34,6 +35,7 @@ export SPOTIFY_CLIENT_SECRET='...'
 #    No fim mostra o SPOTIFY_REFRESH_TOKEN, que defines também como variável:
 python -m radio2spotify login
 export SPOTIFY_REFRESH_TOKEN='...'
+set -o history          # volta a ligar o histórico
 
 # 5. Confirmar que a rádio responde e ver o que está a tocar
 python -m radio2spotify check
@@ -132,6 +134,43 @@ renovado automaticamente a partir do `SPOTIFY_REFRESH_TOKEN`.
 
 `python -m radio2spotify check` diz-te que variáveis estão definidas e quais faltam.
 
+#### Definir as variáveis sem as deixar no histórico do terminal
+
+Um `export` escrito no terminal fica gravado no histórico (`~/.bash_history` ou
+`~/.zsh_history`), em texto simples. Por isso, **começa sempre por desligar o
+histórico** e volta a ligá-lo no fim.
+
+**bash** (Linux, Raspberry Pi):
+
+```bash
+set +o history                                  # 1. histórico desligado
+export SPOTIFY_CLIENT_ID='o_teu_client_id'
+export SPOTIFY_CLIENT_SECRET='o_teu_client_secret'
+export SPOTIFY_REFRESH_TOKEN='o_teu_refresh_token'
+set -o history                                  # 2. histórico ligado de novo
+```
+
+**zsh** (o terminal por omissão do macOS) — `fc -p` abre um histórico temporário, só em
+memória, e `fc -P` descarta-o e volta ao normal:
+
+```zsh
+fc -p                                           # 1. histórico temporário, não gravado
+export SPOTIFY_CLIENT_ID='o_teu_client_id'
+export SPOTIFY_CLIENT_SECRET='o_teu_client_secret'
+export SPOTIFY_REFRESH_TOKEN='o_teu_refresh_token'
+fc -P                                           # 2. volta ao histórico normal
+```
+
+Confirma com `history | tail -5` que as linhas com os segredos não aparecem.
+
+> Porque não `HISTSIZE=0`? No bash, isso apaga também o histórico da sessão e, ao
+> fechar o terminal, pode deixar o `~/.bash_history` vazio. `set +o history` só pausa
+> a gravação.
+
+As variáveis valem apenas para esse terminal. Para não as escreveres de cada vez,
+consulta [Onde pôr as variáveis](docs/spotify-app.md#onde-pôr-as-variáveis-para-não-as-escrever-sempre)
+(Keychain do macOS, gestor de palavras-passe, Docker ou systemd).
+
 ### 1. Criar a app no Spotify (uma vez)
 
 📄 **Guia completo, campo a campo, com as permissões pedidas e a resolução de problemas:
@@ -143,8 +182,8 @@ Resumo:
 2. **Create app** — nome à escolha (ex.: *radio-to-spotify*).
 3. Em **Redirect URIs** põe exatamente: `http://127.0.0.1:8888/callback`
 4. Em **APIs used** escolhe **Web API**.
-5. Define o **Client ID** e o **Client Secret** como variáveis de ambiente:
-   `export SPOTIFY_CLIENT_ID='...'` e `export SPOTIFY_CLIENT_SECRET='...'`.
+5. Define o **Client ID** e o **Client Secret** como variáveis de ambiente, com o
+   histórico desligado — ver [Definir as variáveis sem as deixar no histórico do terminal](#definir-as-variáveis-sem-as-deixar-no-histórico-do-terminal).
 
 ### 2. Fazer login (uma vez)
 
@@ -155,10 +194,13 @@ python -m radio2spotify login
 Aparece um endereço: abre-o no browser (pode ser noutro computador ou no telemóvel),
 autoriza, e cola aqui o endereço da página para onde foste reencaminhado (a página
 `127.0.0.1` não abre — é normal). No fim, o comando mostra o refresh token — **não o
-guarda em lado nenhum**. Define-o como variável de ambiente:
+guarda em lado nenhum**. Define-o como variável de ambiente, de novo com o histórico
+desligado:
 
 ```bash
+set +o history          # zsh: fc -p
 export SPOTIFY_REFRESH_TOKEN='...'
+set -o history          # zsh: fc -P
 ```
 
 O refresh token não expira com o tempo: só precisas de repetir o `login` se revogares o
@@ -167,9 +209,8 @@ acesso, mudares o Client Secret ou o programa avisar que o Spotify emitiu um nov
 > O refresh token dá acesso às tuas playlists. Trata-o como uma palavra-passe.
 
 Para não teres de fazer `export` sempre que abres um terminal, guarda as variáveis
-no gestor de segredos que já usas (por exemplo, o Keychain do macOS:
-`export SPOTIFY_CLIENT_SECRET="$(security find-generic-password -s radio2spotify-secret -w)"`)
-ou no ambiente do serviço (Docker ou systemd, abaixo) — nunca num ficheiro do projeto.
+no gestor de segredos que já usas (por exemplo, o Keychain do macOS) ou no ambiente do
+serviço (Docker ou systemd, abaixo) — nunca num ficheiro do projeto.
 
 ### 3. Configurar as rádios
 
@@ -212,7 +253,9 @@ O `docker-compose.yml` passa as variáveis do teu ambiente para o contentor, sem
 escrever em nenhum ficheiro:
 
 ```bash
+set +o history          # zsh: fc -p
 export SPOTIFY_CLIENT_ID='...' SPOTIFY_CLIENT_SECRET='...' SPOTIFY_REFRESH_TOKEN='...'
+set -o history          # zsh: fc -P
 docker compose up -d --build
 docker compose logs -f
 ```
