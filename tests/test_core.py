@@ -210,3 +210,14 @@ def test_station_slug_without_accents():
 
     assert Station(name="Rádio Voz de Alenquer", stream_url="x", playlist="p").slug \
         == "radio-voz-de-alenquer"
+
+
+def test_login_token_only_prints_just_the_token(monkeypatch, capsys):
+    from radio_to_spotify import cli, spotify_client
+
+    monkeypatch.setattr(spotify_client, "interactive_login", lambda out=None: ("José", "RT-123"))
+    rc = cli.cmd_login(type("A", (), {"token_only": True})(), None)
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.out == "RT-123\n"          # só o token vai para o stdout (eval)
+    assert "José" in captured.err

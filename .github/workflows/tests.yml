@@ -21,3 +21,7 @@ jobs:
           ./radio2spotify --install
           ~/.local/bin/radio2spotify --paths
           ~/.local/bin/radio2spotify --uninstall
+      - name: credenciais em falta sem terminal falham com mensagem clara
+        run: |
+          out=$(setsid ./radio2spotify run --once </dev/null 2>&1 || true)
+          echo "$out" | grep -q "não há terminal"

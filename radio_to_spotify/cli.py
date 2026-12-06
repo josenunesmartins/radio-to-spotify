@@ -61,13 +61,20 @@ def _recognizer_for(station: Station, settings: Settings):
 def cmd_login(args, settings: Settings) -> int:
     from .spotify_client import interactive_login
 
+    if args.token_only:
+        # Usado pelo lançador (--env, run): instruções no stderr, só o token no stdout.
+        user, refresh_token = interactive_login(out=sys.stderr)
+        print(f"\nLogin feito como: {user}.", file=sys.stderr)
+        print(refresh_token)
+        return 0
+
     user, refresh_token = interactive_login()
     print(f"\nLogin feito como: {user}.")
-    print("\nO token NÃO foi guardado em nenhum ficheiro. Define-o como variável de ambiente,")
-    print("com o histórico do terminal desligado:\n")
-    print("   set +o history          # zsh: fc -p")
-    print(f"   export SPOTIFY_REFRESH_TOKEN='{refresh_token}'")
-    print("   set -o history          # zsh: fc -P\n")
+    print("\nO token NÃO foi guardado em nenhum ficheiro. Para o definires no terminal,")
+    print("sem passar pelo histórico, usa:\n")
+    print('   eval "$(radio2spotify --env)"\n')
+    print("e cola-o quando for pedido o SPOTIFY_REFRESH_TOKEN:\n")
+    print(f"   {refresh_token}\n")
     print("Trata-o como uma palavra-passe: dá acesso às tuas playlists.")
     return 0
 
@@ -165,7 +172,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=__version__)
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("login", help="autorizar o acesso à tua conta Spotify (uma vez)")
+    p_login = sub.add_parser("login", help="autorizar o acesso à tua conta Spotify (uma vez)")
+    p_login.add_argument("--token-only", action="store_true",
+                         help="escrever só o refresh token no stdout (instruções no stderr)")
 
     p_run = sub.add_parser("run", help="arrancar o serviço")
     p_run.add_argument("-s", "--station", action="append", help="só esta rádio (repetível)")

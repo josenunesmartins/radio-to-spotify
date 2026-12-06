@@ -18,7 +18,14 @@
 #       configuração em /usr/local/etc/radio2spotify; histórico em
 #       /usr/local/var/lib/radio2spotify; serviço em /usr/local/lib/systemd/system.
 #
+# Credenciais: quando falta uma variável de ambiente do Spotify, o login e o run
+# perguntam-na (sem a mostrar) e usam-na nessa execução. Para que fiquem definidas
+# no terminal, sem passarem pelo histórico:
+#       eval "$(radio2spotify --env)"
+#
 # Opções deste script (o resto é passado ao programa):
+#   --env                             pergunta as credenciais em falta (e faz o login
+#                                     se preciso) e escreve-as para o eval acima
 #   --install [--with-audio]          instala para o utilizador atual
 #   --install-system [--with-audio]   instala para o sistema (pede sudo)
 #   --uninstall | --uninstall-system  remove a instalação (mantém config e histórico)
@@ -286,7 +293,12 @@ ask_credentials() {
     echo "O refresh token é o que o '$APP_NAME login' mostra."
     local lines="" var value
     for var in "${SECRET_VARS[@]}"; do
-        read -rsp "  $var: " value; echo
+        if [[ -n "${!var:-}" ]]; then
+            value="${!var}"
+            echo "  $var: usada a que já está definida neste terminal"
+        else
+            read -rsp "  $var: " value; echo
+        fi
         [[ -n "$value" ]] || die "$var não pode ficar vazio"
         [[ "$value" =~ ^[A-Za-z0-9._~+/=-]+$ ]] || die "$var tem caracteres inesperados"
         lines+="$var=$value"$'\n'
@@ -330,7 +342,7 @@ case "${1:-}" in
         systemctl_mode try-restart "$APP_NAME" 2>/dev/null || true
         exit ;;
     --paths)              show_paths; exit ;;
-    --help-install)       sed -n '2,30p' "$(readlink -f "${BASH_SOURCE[0]}")" | sed 's/^# \{0,1\}//'; exit ;;
+    --help-install)       sed -n '2,38p' "$(readlink -f "${BASH_SOURCE[0]}")" | sed 's/^# \{0,1\}//'; exit ;;
 esac
 
 # Modo local: na primeira utilização cria o ambiente Python e o config.yaml.
@@ -346,13 +358,90 @@ for a in "$@"; do [[ "$a" == --with-audio ]] || args+=("$a"); done
 set -- "${args[@]+"${args[@]}"}"
 [[ -x "$VENV_DIR/bin/python" ]] || die "instalação incompleta: falta $VENV_DIR (volta a instalar)"
 
+export R2S_CONFIG="${R2S_CONFIG:-$CONFIG_FILE}"
+export R2S_DATA_DIR="${R2S_DATA_DIR:-$DATA_DIR}"
+export PYTHONPATH="$APP_DIR${PYTHONPATH:+:$PYTHONPATH}"
+
+# ---------------------------------------------------------------- credenciais em falta
+
+python_cmd() { "$VENV_DIR/bin/python" -m radio_to_spotify "$@"; }
+has_tty() { { : </dev/tty; } 2>/dev/null; }
+valid_value() { [[ "$1" =~ ^[A-Za-z0-9._~+/=-]+$ ]]; }
+PROMPTED=0
+# Como o utilizador chama o programa, para as dicas.
+if [[ "$R2S_MODE" == local ]]; then CMD_HINT="./$APP_NAME"; else CMD_HINT="$APP_NAME"; fi
+
+# Pergunta uma variável em falta, sem eco, e exporta-a neste processo.
+ask_var() {  # ask_var NOME [nota]
+    local var="$1" note="${2:-}" value
+    if [[ -n "${!var:-}" ]]; then return 0; fi
+    has_tty || die "falta a variável de ambiente $var (e não há terminal para a perguntar)"
+    read -rsp "  $var${note:+ ($note)}: " value </dev/tty
+    echo >&2
+    PROMPTED=1
+    if [[ -n "$value" ]]; then
+        valid_value "$value" || die "$var tem caracteres inesperados"
+        export "$var=$value"
+    fi
+}
+
+# Garante as credenciais do Spotify; need_token=1 também o refresh token
+# (se ficar em branco, faz o login e usa o token que ele devolver).
+ensure_spotify_vars() {
+    local need_token="$1"
+    if [[ -n "${SPOTIFY_CLIENT_ID:-}" && -n "${SPOTIFY_CLIENT_SECRET:-}" ]] \
+        && [[ "$need_token" == 0 || -n "${SPOTIFY_REFRESH_TOKEN:-}" ]]; then
+        return 0
+    fi
+    has_tty || die "faltam variáveis de ambiente do Spotify (e não há terminal para as perguntar)"
+    echo "Credenciais do Spotify em falta (o texto não aparece enquanto escreves):" >&2
+    ask_var SPOTIFY_CLIENT_ID
+    ask_var SPOTIFY_CLIENT_SECRET
+    [[ -n "${SPOTIFY_CLIENT_ID:-}" && -n "${SPOTIFY_CLIENT_SECRET:-}" ]] \
+        || die "o SPOTIFY_CLIENT_ID e o SPOTIFY_CLIENT_SECRET são obrigatórios"
+    if [[ "$need_token" == 1 && -z "${SPOTIFY_REFRESH_TOKEN:-}" ]]; then
+        ask_var SPOTIFY_REFRESH_TOKEN "Enter em branco para fazer o login agora"
+        if [[ -z "${SPOTIFY_REFRESH_TOKEN:-}" ]]; then
+            local token
+            token="$(python_cmd login --token-only </dev/tty)" || die "o login falhou"
+            valid_value "$token" || die "o login não devolveu um token válido"
+            export SPOTIFY_REFRESH_TOKEN="$token"
+        fi
+    fi
+}
+
+case "${1:-}" in
+    --env)
+        if [[ -t 1 ]]; then
+            echo "Usa assim, para as variáveis ficarem definidas neste terminal:" >&2
+            echo "" >&2
+            echo "    eval \"\$($CMD_HINT --env)\"" >&2
+            exit 1
+        fi
+        ensure_spotify_vars 1
+        for var in "${SECRET_VARS[@]}"; do
+            valid_value "${!var}" || die "$var tem caracteres inesperados"
+            printf 'export %s=%q\n' "$var" "${!var}"
+        done
+        echo "Credenciais do Spotify definidas neste terminal." >&2
+        exit 0
+        ;;
+    login)
+        ensure_spotify_vars 0
+        ;;
+    run)
+        if [[ " $* " != *" --no-spotify "* ]]; then ensure_spotify_vars 1; fi
+        if [[ "$PROMPTED" == 1 ]]; then
+            echo "Nota: estas credenciais valem só para esta execução. Para ficarem definidas" >&2
+            echo "no terminal: eval \"\$($CMD_HINT --env)\"" >&2
+        fi
+        ;;
+esac
+
 # Modo sistema: 'run' corre como o utilizador do serviço, que é quem escreve o histórico.
 if [[ "$R2S_MODE" == system && "${1:-}" == run && "$(id -un)" != "$SYSTEM_USER" ]]; then
     preserve="$(IFS=,; echo "${SECRET_VARS[*]},SPOTIFY_REDIRECT_URI,AUDD_API_TOKEN")"
     exec sudo -u "$SYSTEM_USER" --preserve-env="$preserve" "$BIN_PATH" "$@"
 fi
 
-export R2S_CONFIG="${R2S_CONFIG:-$CONFIG_FILE}"
-export R2S_DATA_DIR="${R2S_DATA_DIR:-$DATA_DIR}"
-export PYTHONPATH="$APP_DIR${PYTHONPATH:+:$PYTHONPATH}"
 exec "$VENV_DIR/bin/python" -m radio_to_spotify "$@"
