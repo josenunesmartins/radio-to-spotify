@@ -266,16 +266,28 @@ ativo). Parar: `radio2spotify --disable-service`.
 
 ## Atualizar
 
-Na pasta do projeto clonado:
+Vai buscar a versão nova à pasta do projeto clonado:
 
 ```bash
+cd <pasta do projeto>          # ex.: ~/src/radio-to-spotify
 git pull
-./radio2spotify --install          # ou --install-system
 ```
 
-A reinstalação substitui o programa, atualiza as dependências e reinicia o serviço se
-estiver a correr. A configuração, as credenciais e o histórico ficam como estavam. Em modo
-local basta o `git pull`.
+- **Modo local:** basta o `git pull`. Na próxima vez que correres `./radio2spotify`,
+  já usa a versão nova.
+- **Se já tinhas instalado com `--install` ou `--install-system`**, corre essa opção
+  outra vez depois do `git pull`, para atualizar a cópia instalada:
+
+  ```bash
+  ./radio2spotify --install          # ou: ./radio2spotify --install-system
+  ```
+
+  O `git pull` só atualiza a pasta do projeto; a cópia instalada (em `~/.local` ou
+  `/usr/local`) só muda quando voltas a instalar. A reinstalação substitui o programa,
+  atualiza as dependências e reinicia o serviço se estiver a correr. A configuração, as
+  credenciais e o histórico ficam como estavam.
+
+Para confirmar que versão está a correr: `radio2spotify --version`.
 
 ## Docker
 
