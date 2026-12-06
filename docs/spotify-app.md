@@ -51,9 +51,53 @@ Aceita os termos e clica em **Save**.
 1. Na página da app, abre **Settings**.
 2. Copia o **Client ID**.
 3. Clica em **View client secret** e copia o **Client Secret**.
-4. Define os dois como variáveis de ambiente, no terminal onde vais correr o programa.
-   **Começa por desligar o histórico do terminal**, para que os valores não fiquem
-   gravados em texto simples no `~/.bash_history` / `~/.zsh_history`:
+
+> O **Client Secret** é uma palavra-passe. Não o escrevas em ficheiros do projeto nem o
+> publiques. Se achares que ficou exposto, em **Settings** podes gerar um novo
+> (**Rotate client secret**) e repetir o passo seguinte.
+
+### 4. Definir as credenciais e fazer o login
+
+No terminal — na pasta do projeto ou, se instalaste com `--install` /
+`--install-system`, em qualquer pasta:
+
+```bash
+eval "$(./radio2spotify --env)"      # instalado: eval "$(radio2spotify --env)"
+```
+
+O programa pergunta cada valor **sem o mostrar no ecrã**:
+
+1. `SPOTIFY_CLIENT_ID` — cola o Client ID.
+2. `SPOTIFY_CLIENT_SECRET` — cola o Client Secret.
+3. `SPOTIFY_REFRESH_TOKEN` — na primeira vez **deixa em branco e carrega Enter**, para
+   fazer o login:
+   - aparece um endereço: abre-o no browser — pode ser noutro computador ou no
+     telemóvel;
+   - entra no Spotify (se ainda não estiveres) e clica em **Agree** para autorizar o
+     acesso às playlists;
+   - o browser vai tentar abrir `http://127.0.0.1:8888/callback?code=...` e mostrar um
+     erro de página não encontrada. **É normal;**
+   - copia o endereço completo dessa página (a barra de endereço inteira) e cola-o no
+     terminal.
+
+No fim aparece `Login feito como: <o teu nome>` e as três variáveis ficam **definidas
+neste terminal**. Nada é guardado em ficheiros e no histórico do terminal fica só a linha
+`eval "$(radio2spotify --env)"`, sem os valores.
+
+> **Porquê o `eval`?** Um programa não consegue alterar as variáveis do terminal que o
+> chamou. O `--env` faz as perguntas e entrega os valores ao `eval`, que os define no
+> terminal atual (bash ou zsh). Sem o `eval`, o programa recusa-se a mostrar os valores.
+
+Se correres `radio2spotify login` ou `radio2spotify run` sem as variáveis definidas, o
+programa também as pergunta, mas aí valem **só para essa execução**.
+
+Guarda o refresh token num sítio seguro (gestor de palavras-passe): nas próximas vezes
+basta colá-lo quando for pedido, sem repetir o login.
+
+#### Alternativa: definir as variáveis à mão
+
+Se preferires usar `export`, **começa por desligar o histórico do terminal**, para que
+os valores não fiquem gravados em texto simples no `~/.bash_history` / `~/.zsh_history`:
 
 **bash** (Linux, Raspberry Pi):
 
@@ -61,6 +105,7 @@ Aceita os termos e clica em **Save**.
 set +o history                                  # 1. desliga o histórico
 export SPOTIFY_CLIENT_ID='o_teu_client_id'
 export SPOTIFY_CLIENT_SECRET='o_teu_client_secret'
+export SPOTIFY_REFRESH_TOKEN='o_teu_refresh_token'
 set -o history                                  # 2. volta a ligá-lo
 ```
 
@@ -70,6 +115,7 @@ set -o history                                  # 2. volta a ligá-lo
 fc -p                                           # 1. histórico temporário, só em memória
 export SPOTIFY_CLIENT_ID='o_teu_client_id'
 export SPOTIFY_CLIENT_SECRET='o_teu_client_secret'
+export SPOTIFY_REFRESH_TOKEN='o_teu_refresh_token'
 fc -P                                           # 2. descarta-o e volta ao normal
 ```
 
@@ -78,39 +124,6 @@ Depois confirma com `history | tail -5` que as linhas com os valores não aparec
 > Não uses `HISTSIZE=0` para isto: no bash apaga também o histórico da sessão e, ao
 > fechar o terminal, pode deixar o `~/.bash_history` vazio. `set +o history` (bash) e
 > `fc -p` (zsh) só pausam a gravação.
-
-> O **Client Secret** é uma palavra-passe. Não o escrevas em ficheiros do projeto nem o
-> publiques. Se achares que ficou exposto, em **Settings** podes gerar um novo
-> (**Rotate client secret**), atualizar a variável e repetir o `login`.
-
-### 4. Fazer o login
-
-No terminal — na pasta do projeto (`./radio2spotify login`) ou, se instalaste com
-`--install` / `--install-system`, em qualquer pasta:
-
-```bash
-radio2spotify login
-```
-
-1. O comando mostra um endereço. Abre-o no browser — pode ser noutro computador ou
-   no telemóvel.
-2. Entra no Spotify (se ainda não estiveres) e clica em **Agree** para autorizar o
-   acesso às playlists.
-3. O browser vai tentar abrir `http://127.0.0.1:8888/callback?code=...` e mostrar um
-   erro de página não encontrada. **É normal.**
-4. Copia o endereço completo dessa página (a barra de endereço inteira) e cola-o no
-   terminal.
-
-Se correr bem, aparece `Login feito como: <o teu nome>` e uma linha
-`export SPOTIFY_REFRESH_TOKEN='...'`. O token **não é guardado em nenhum ficheiro**:
-define-o como variável, outra vez com o histórico desligado (ou põe o valor no
-ambiente do serviço — ver abaixo).
-
-```bash
-set +o history                                  # zsh: fc -p
-export SPOTIFY_REFRESH_TOKEN='o_token_que_apareceu'
-set -o history                                  # zsh: fc -P
-```
 
 #### Como funciona a autenticação
 
@@ -197,10 +210,11 @@ Em alternativa, cada pessoa cria a sua própria app seguindo este guia.
 | `INVALID_CLIENT: Invalid redirect URI` | O Redirect URI registado na app não é `http://127.0.0.1:8888/callback` (ou o valor de `SPOTIFY_REDIRECT_URI`). Confirma os dois, carácter a carácter. |
 | `INVALID_CLIENT: Invalid client` | `SPOTIFY_CLIENT_ID` errado ou com espaços a mais. |
 | `invalid_client` ao trocar o código | `SPOTIFY_CLIENT_SECRET` errado, ou foi renovado no portal. Copia-o de novo. |
-| `O SPOTIFY_REFRESH_TOKEN não é válido` | O acesso foi revogado ou o Client Secret mudou. Repete o `login` e atualiza a variável. |
+| `O SPOTIFY_REFRESH_TOKEN não é válido` | O acesso foi revogado ou o Client Secret mudou. Abre um terminal novo e corre `eval "$(radio2spotify --env)"` com o token em branco. |
 | `403` ao adicionar músicas ou criar a playlist | A conta dona da app não tem Premium ativo, ou estás a usar uma conta que não está em **User Management**. |
-| `Falta a variável de ambiente ...` | Essa variável não está definida no terminal ou no serviço. Define-a com o histórico desligado (ver o passo 3) ou no Docker/systemd. `check` mostra as que faltam. |
-| Falta `SPOTIFY_REFRESH_TOKEN` | Corre `radio2spotify login` e define a variável que ele mostra. |
+| `faltam variáveis de ambiente do Spotify (e não há terminal para as perguntar)` | O programa correu sem terminal (serviço, cron, Docker) e sem as variáveis. No serviço: `radio2spotify --service-credentials`; no Docker: define-as antes do `docker compose up`. |
+| `Falta a variável de ambiente ...` | A variável não está definida. Num terminal, `eval "$(radio2spotify --env)"` pergunta-a. `check` mostra as que faltam. |
+| Falta `SPOTIFY_REFRESH_TOKEN` | Corre `eval "$(radio2spotify --env)"` e deixa o token em branco para fazer o login. |
 | `429` / `QUOTA_EXCEEDED` | Demasiados pedidos. Aumenta o `interval_seconds` no `config.yaml`. |
 
 ## Ligações úteis

@@ -47,17 +47,16 @@ cd radio-to-spotify
 O `check` mostra a música que está a tocar em cada rádio. Depois:
 
 3. **Cria a app no Spotify** — passo a passo em [docs/spotify-app.md](docs/spotify-app.md).
-4. **Define as credenciais e faz o login**, com o histórico do terminal desligado
-   ([porquê](#credenciais-só-variáveis-de-ambiente)):
+4. **Define as credenciais e faz o login** — o programa pergunta-as, sem as mostrar, e
+   deixa-as definidas neste terminal:
 
    ```bash
-   set +o history                    # zsh (macOS): fc -p
-   export SPOTIFY_CLIENT_ID='...'
-   export SPOTIFY_CLIENT_SECRET='...'
-   ./radio2spotify login             # mostra o SPOTIFY_REFRESH_TOKEN no fim
-   export SPOTIFY_REFRESH_TOKEN='...'
-   set -o history                    # zsh (macOS): fc -P
+   eval "$(./radio2spotify --env)"
    ```
+
+   Pede o `SPOTIFY_CLIENT_ID` e o `SPOTIFY_CLIENT_SECRET`; no `SPOTIFY_REFRESH_TOKEN`,
+   deixa em branco e carrega Enter para fazer o login no Spotify ali mesmo
+   ([mais detalhes](#credenciais-só-variáveis-de-ambiente)).
 
 5. **Ensaio** — procura no Spotify mas não adiciona nada:
 
@@ -80,6 +79,7 @@ Em modo local escreve `./radio2spotify`; depois de instalado, só `radio2spotify
 |---|---|
 | `check` | Testa os streams, mostra o que está a tocar e que credenciais faltam |
 | `login` | Autoriza o acesso à tua conta Spotify e mostra o `SPOTIFY_REFRESH_TOKEN` (uma vez) |
+| `eval "$(radio2spotify --env)"` | Pergunta as credenciais em falta (e faz o login se preciso) e deixa-as definidas no terminal |
 | `run` | Corre para todas as rádios ativas, até Ctrl+C |
 | `run --once` | Faz um único ciclo e sai |
 | `run --dry-run` | Procura as músicas no Spotify mas não as adiciona |
@@ -96,6 +96,7 @@ Opções de instalação e serviço:
 
 | Opção | O que faz |
 |---|---|
+| `--env` | Pergunta as credenciais em falta e escreve-as para o `eval` (ver acima) |
 | `--install [--with-audio]` | Instala para o utilizador atual (sem sudo) |
 | `--install-system [--with-audio]` | Instala para o sistema, em `/usr/local` (pede sudo) |
 | `--uninstall` / `--uninstall-system` | Remove a instalação (mantém configuração e histórico) |
@@ -127,7 +128,33 @@ automaticamente a partir do `SPOTIFY_REFRESH_TOKEN`. O refresh token não expira
 tempo; só precisas de repetir o `login` se revogares o acesso, mudares o Client Secret, ou
 o programa avisar nos logs que o Spotify emitiu um novo.
 
-### Definir as variáveis sem as deixar no histórico do terminal
+### O programa pergunta o que faltar
+
+Quando uma variável não está definida, o programa pergunta-a no terminal, **sem mostrar
+o que escreves** — e por isso o valor também não fica no histórico do terminal:
+
+- `login` pergunta o `SPOTIFY_CLIENT_ID` e o `SPOTIFY_CLIENT_SECRET`;
+- `run` pergunta os três; se deixares o `SPOTIFY_REFRESH_TOKEN` em branco, faz o login
+  e usa o token que ele devolver.
+
+Assim, os valores valem **só para essa execução**: um programa não consegue alterar as
+variáveis do terminal que o chamou. Para que **fiquem definidas no terminal**, usa:
+
+```bash
+eval "$(radio2spotify --env)"          # em modo local: eval "$(./radio2spotify --env)"
+```
+
+O `--env` faz as mesmas perguntas (e o login, se preciso) e entrega os valores ao `eval`,
+que os define no terminal atual — em bash e em zsh. No histórico fica só a linha
+`eval "$(radio2spotify --env)"`, nunca os valores. Se correres `radio2spotify --env` sem o
+`eval`, o programa recusa-se a mostrar os valores e explica como usar.
+
+Sem terminal (por exemplo, no serviço) não há perguntas: se faltar uma variável, o
+programa para com uma mensagem a dizer qual.
+
+### Definir as variáveis à mão, sem as deixar no histórico do terminal
+
+Se preferires definir as variáveis tu próprio:
 
 Um `export` escrito no terminal fica gravado no histórico (`~/.bash_history` ou
 `~/.zsh_history`), em texto simples. Por isso, **começa sempre por desligar o
@@ -176,8 +203,8 @@ Resumo:
 2. **Create app** — nome à escolha (ex.: *radio-to-spotify*).
 3. Em **Redirect URIs** põe exatamente: `http://127.0.0.1:8888/callback`
 4. Em **APIs used** escolhe **Web API**.
-5. Define o **Client ID** e o **Client Secret** como variáveis de ambiente, com o
-   histórico desligado (ver acima), e corre `radio2spotify login`.
+5. Corre `eval "$(radio2spotify --env)"`: pede o **Client ID** e o **Client Secret**, faz
+   o login e deixa as três variáveis definidas no terminal.
 
 ## Configurar as rádios
 
@@ -225,6 +252,10 @@ radio2spotify --enable-service
 | Credenciais | `~/.config/radio2spotify/credentials.env` (teu, 600) | `/usr/local/etc/radio2spotify/credentials.env` (root, 600) |
 | Logs | `journalctl --user -u radio2spotify -f` | `journalctl -u radio2spotify -f` |
 | Notas | ativa o *linger* para correr mesmo sem sessão iniciada | corre como o utilizador `radio2spotify`, com acesso de escrita só ao histórico |
+
+Se as três variáveis já estiverem definidas no terminal (por exemplo, depois do
+`eval "$(radio2spotify --env)"`), o `--enable-service` e o `--service-credentials` usam-nas
+em vez de as perguntar.
 
 Na instalação de sistema, `radio2spotify run` chamado por outro utilizador corre
 automaticamente como `radio2spotify` (via `sudo`), porque é esse utilizador quem escreve o

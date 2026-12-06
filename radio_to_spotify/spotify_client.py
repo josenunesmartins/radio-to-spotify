@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import sys
 import threading
 from dataclasses import dataclass
 import spotipy
@@ -83,19 +84,24 @@ def build_auth(refresh_token: str | None = None) -> SpotifyOAuth:
     )
 
 
-def interactive_login() -> tuple[str, str]:
+def interactive_login(out=None) -> tuple[str, str]:
     """Autoriza o acesso e devolve (nome do utilizador, refresh token).
 
-    O token não é guardado em lado nenhum: é mostrado para o definires como
-    variável de ambiente SPOTIFY_REFRESH_TOKEN.
+    O token não é guardado em lado nenhum. As instruções vão para `out`
+    (por omissão o terminal), para que o stdout possa levar só o token.
     """
+    out = out or sys.stdout
     auth = build_auth()
     url = auth.get_authorize_url()
-    print("\n1) Abre este endereço no browser e autoriza o acesso:\n")
-    print(f"   {url}\n")
-    print("2) No fim vais parar a uma página que não abre (127.0.0.1). É normal.")
-    print("   Copia o endereço COMPLETO dessa página e cola-o aqui.\n")
-    redirected = input("Endereço: ").strip()
+    print("\n1) Abre este endereço no browser e autoriza o acesso:\n", file=out)
+    print(f"   {url}\n", file=out)
+    print("2) No fim vais parar a uma página que não abre (127.0.0.1). É normal.", file=out)
+    print("   Copia o endereço COMPLETO dessa página e cola-o aqui.\n", file=out)
+    out.write("Endereço: ")
+    out.flush()
+    redirected = sys.stdin.readline().strip()
+    if not redirected:
+        raise RuntimeError("Não foi colado nenhum endereço; login cancelado.")
     code = auth.parse_response_code(redirected)
     token_info = auth.get_access_token(code, as_dict=True, check_cache=False)
     sp = spotipy.Spotify(auth_manager=auth)
