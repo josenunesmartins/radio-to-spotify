@@ -26,3 +26,4 @@ packages = ["radio_to_spotify"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
