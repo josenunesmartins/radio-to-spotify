@@ -4,13 +4,14 @@ jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
+        # 3.9 é a versão do Debian 11; as imagens oficiais do Python garantem-na
+        # mesmo quando o runner do GitHub já não a tem.
         python-version: ["3.9", "3.12"]
+    container: python:${{ matrix.python-version }}-slim
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements-dev.txt
       - run: pytest -q
       - run: bash -n radio2spotify
@@ -24,4 +25,5 @@ jobs:
       - name: credenciais em falta sem terminal falham com mensagem clara
         run: |
           out=$(setsid ./radio2spotify run --once </dev/null 2>&1 || true)
+          echo "$out"
           echo "$out" | grep -q "não há terminal"
