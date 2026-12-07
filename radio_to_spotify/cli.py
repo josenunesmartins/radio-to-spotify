@@ -26,7 +26,8 @@ def _setup_logging(verbose: bool) -> None:
            else "%(asctime)s %(levelname)-7s %(name)s: %(message)s")
     logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, format=fmt,
                         datefmt="%Y-%m-%d %H:%M:%S")
-    for noisy in ("urllib3", "spotipy", "asyncio", "aiohttp", "shazamio", "shazamio_core"):
+    for noisy in ("urllib3", "spotipy", "asyncio", "aiohttp", "aiohttp_retry", "shazamio",
+                  "shazamio_core"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
