@@ -97,8 +97,10 @@ nenhum deles não arranca, para nunca ficar a correr sem fim por engano. O servi
 | `-c ficheiro.yaml` | Usa outro ficheiro de configuração |
 
 No histórico, o estado de cada música é `added` (adicionada), `already_in_playlist`
-(já lá estava), `not_found` (não encontrada no Spotify), `dry_run` (ensaio) ou
-`no_playlist` (nenhum programa corresponde e a rádio não tem playlist por omissão).
+(já lá estava), `not_found` (não encontrada no Spotify), `dry_run` (ensaio),
+`no_playlist` (nenhum programa corresponde e a rádio não tem playlist por omissão) ou
+`error` (o Spotify não respondeu; a música fica pendente e é tentada outra vez na
+verificação seguinte, e quando entrar aparece uma nova linha `added`).
 
 ### Ver o que o programa está a fazer (`-v`)
 
@@ -126,6 +128,7 @@ Motivos possíveis para uma música não ser adicionada:
 | `a pesquisa no Spotify não devolveu resultados` | a música não existe no Spotify (ou o título vem muito diferente) |
 | `o resultado mais parecido foi ... com semelhança X, abaixo do mínimo Y` | o Spotify encontrou algo, mas pouco parecido; podes baixar o `min_match_score` |
 | `... já está na playlist '...'` | já tinha sido adicionada antes (`skip_if_in_playlist`) |
+| `Não adicionada (por agora): o Spotify não respondeu ...` | falha de rede ou do Spotify que continuou depois de 4 tentativas (2, 5 e 15 s de espera); a música fica pendente e é tentada na verificação seguinte |
 | `modo --dry-run` / `modo --no-spotify` | ensaio, nada é adicionado |
 
 Exemplo com `-v`:
