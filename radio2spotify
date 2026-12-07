@@ -126,7 +126,13 @@ make_venv() {  # make_venv <dir> <with_audio> [priv]
     if [[ "$audio" == 1 ]]; then
         "$venv/bin/python" -c 'import sys; sys.exit(sys.version_info < (3, 10))' \
             || die "o reconhecimento de áudio (Shazam) precisa de Python 3.10+"
-        $run "$venv/bin/pip" install -q -r "$SRC_DIR/requirements-audio.txt"
+        echo "A instalar o reconhecimento de áudio (Shazam) ..."
+        if ! "$venv/bin/python" -c 'import platform, sys; sys.exit(platform.machine() not in ("x86_64", "AMD64", "aarch64", "arm64"))'; then
+            echo "Este sistema não é de 64 bits: o Shazam vai ser compilado a partir do código-fonte." >&2
+            echo "É preciso o Rust (https://rustup.rs) e pode demorar bastante tempo." >&2
+            command -v cargo >/dev/null || die "não encontrei o Rust (cargo). Instala-o com rustup e volta a tentar."
+        fi
+        $run "$venv/bin/pip" install -r "$SRC_DIR/requirements-audio.txt"
     fi
 }
 
