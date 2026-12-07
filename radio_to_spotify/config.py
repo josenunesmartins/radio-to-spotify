@@ -35,6 +35,9 @@ class Station:
     interval_seconds: int = 120
     source: str = "auto"
     sample_seconds: int = 12
+    # Segundos de publicidade que a rádio põe no início de cada ligação: esse áudio
+    # é ignorado no reconhecimento (e os títulos chegam depois dele).
+    preroll_seconds: int = 0
     recognizer: str = "shazam"
     min_match_score: float = 0.6
     skip_if_in_playlist: bool = True
@@ -118,6 +121,8 @@ def _build_station(raw: dict[str, Any], defaults: dict[str, Any]) -> Station:
         raise ConfigError(f"{station.name}: source deve ser um de {sorted(VALID_SOURCES)}")
     if station.recognizer not in VALID_RECOGNIZERS:
         raise ConfigError(f"{station.name}: recognizer deve ser um de {sorted(VALID_RECOGNIZERS)}")
+    if station.preroll_seconds < 0:
+        raise ConfigError(f"{station.name}: preroll_seconds não pode ser negativo")
     if station.interval_seconds < 15:
         raise ConfigError(f"{station.name}: interval_seconds deve ser pelo menos 15")
     for pattern in station.ignore_patterns:

@@ -115,7 +115,7 @@ def _worker(tmp_path, monkeypatch, titles, spotify, **station_kw):
     from radio_to_spotify.config import Station
 
     it = iter(titles)
-    monkeypatch.setattr(worker_mod, "read_icy_title", lambda url: next(it))
+    monkeypatch.setattr(worker_mod, "read_icy_title", lambda url, **kw: next(it))
     station = Station(name="Teste", stream_url="http://x", playlist="p", source="metadata",
                       ignore_patterns=["^radio alenquer$"], **station_kw)
     history = History(tmp_path / "h.sqlite3")
@@ -370,7 +370,7 @@ def _program_worker(tmp_path, monkeypatch, titles, programs, default=None, sp=No
     from radio_to_spotify.config import Station
 
     it = iter(titles)
-    monkeypatch.setattr(worker_mod, "read_icy_title", lambda url: next(it))
+    monkeypatch.setattr(worker_mod, "read_icy_title", lambda url, **kw: next(it))
 
     class FakeRecognizer:
         name = "shazam"
@@ -457,3 +457,160 @@ def test_history_migrates_old_database(tmp_path):
     h = History(db)                                           # escrita: acrescenta as colunas
     h.record("RUC", Song("C", "D"), "added", program="Mel e Tal", playlist="p")
     assert h.recent_detailed(1)[0]["program"] == "Mel e Tal"
+
+
+# ---------- ligação contínua ao stream ----------
+
+import http.server
+import socketserver
+import time as _time
+
+from radio_to_spotify.stream import StreamListener, decode_sample, parse_icy_fields
+
+
+class _FakeRadio:
+    """Servidor ICY de teste: 1 bloco = 1 segundo (icy-br 8 kbps, metaint 1000).
+    Cada ligação começa com `preroll` segundos de publicidade (título vazio) e
+    depois envia os títulos de `titles` (um por bloco a partir daí)."""
+
+    def __init__(self, titles, preroll=10, extra=None):
+        radio = self
+        self.connections = 0
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                radio.connections += 1
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/mpeg")
+                self.send_header("icy-br", "8")
+                self.send_header("icy-metaint", "1000")
+                self.end_headers()
+                blocks = [""] * preroll + list(titles)
+                try:
+                    for i, title in enumerate(blocks):
+                        self.wfile.write(bytes([i % 256]) * 1000)
+                        meta = f"StreamTitle='{title}';"
+                        if extra and i in extra:
+                            meta += extra[i]
+                        meta = meta.encode()
+                        meta += b"\0" * ((16 - len(meta) % 16) % 16)
+                        self.wfile.write(bytes([len(meta) // 16]) + meta)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def log_message(self, *a):
+                pass
+
+        self.server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}/stream"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def _wait(cond, seconds=5):
+    end = _time.monotonic() + seconds
+    while _time.monotonic() < end:
+        if cond():
+            return True
+        _time.sleep(0.05)
+    return False
+
+
+def test_parse_icy_fields_ad_marker():
+    f = parse_icy_fields("StreamTitle='';adw_ad='true';durationMilliseconds='21824';")
+    assert f == {"StreamTitle": "", "adw_ad": "true", "durationMilliseconds": "21824"}
+
+
+def test_listener_skips_preroll_and_reports_titles():
+    radio = _FakeRadio(["A - Um"] * 5 + ["B - Dois"] * 5, preroll=10)
+    titles = []
+    lst = StreamListener(radio.url, "teste", buffer_seconds=60, preroll_seconds=10,
+                         on_title=titles.append, max_backoff=60)
+    lst.start()
+    try:
+        assert _wait(lambda: "B - Dois" in titles)
+        assert titles[:3] == ["", "A - Um", "B - Dois"]   # publicidade primeiro (vazio)
+        assert lst.has_icy and lst.bitrate_kbps == 8 and lst.bufferable
+        assert lst.clean_seconds() == pytest.approx(10, abs=1)    # 20 s - 10 s de preroll
+        data = lst.snapshot(5)
+        assert data is not None and len(data) == 5000              # últimos 5 s
+        assert lst.snapshot(15) is None                            # não há 15 s limpos
+    finally:
+        lst.stop(); lst.join(5); radio.close()
+
+
+def test_listener_marks_ads_from_metadata():
+    radio = _FakeRadio(["A - Um"] * 20, preroll=0,
+                       extra={5: "adw_ad='true';durationMilliseconds='10000';"})
+    lst = StreamListener(radio.url, "teste", max_backoff=60)
+    lst.start()
+    try:
+        assert _wait(lambda: lst._stream_t >= 20)
+        # publicidade marcada no bloco 5 (~6 s) durante 10 s: áudio limpo só depois
+        assert lst.clean_seconds() == pytest.approx(20 - 17, abs=1)
+    finally:
+        lst.stop(); lst.join(5); radio.close()
+
+
+def test_listener_reconnects():
+    radio = _FakeRadio(["A - Um"] * 2, preroll=0)
+    lst = StreamListener(radio.url, "teste", max_backoff=1)
+    lst._stopping.wait = lambda t: lst._stopping.is_set()   # sem esperar entre ligações
+    lst.start()
+    try:
+        assert _wait(lambda: lst.connections >= 2)
+    finally:
+        lst.stop(); lst.join(5); radio.close()
+
+
+def test_worker_continuous_metadata_with_preroll(tmp_path):
+    from radio_to_spotify.config import Station
+
+    radio = _FakeRadio(["Xutos - Circo"] * 3 + ["Rui Veloso - Chico"] * 3, preroll=10)
+    station = Station(name="Voz", stream_url=radio.url, playlist="p", source="metadata",
+                      preroll_seconds=10)
+    sp = FakeSpotify()
+    w = StationWorker(station, History(tmp_path / "h.sqlite3"), sp, None, threading.Event())
+    try:
+        w.run(deadline=_time.monotonic() + 3)      # --minutes, em ponto pequeno
+    finally:
+        radio.close()
+    # As duas músicas chegaram pelos metadados, depois da publicidade, numa só ligação.
+    assert sp.added == ["spotify:track:circo", "spotify:track:chico"]
+    assert radio.connections == 1
+
+
+def test_worker_stops_after_runs(tmp_path):
+    from radio_to_spotify.config import Station
+
+    radio = _FakeRadio(["Xutos - Circo"] * 200, preroll=0)
+    station = Station(name="Voz", stream_url=radio.url, playlist="p", source="metadata",
+                      interval_seconds=15)
+    w = StationWorker(station, History(tmp_path / "h.sqlite3"), FakeSpotify(), None,
+                      threading.Event())
+    start = _time.monotonic()
+    try:
+        w.run(max_runs=1)                          # --once
+    finally:
+        radio.close()
+    assert _time.monotonic() - start < 10          # não espera pelo intervalo seguinte
+    assert not w.listener.is_alive()
+
+
+def test_decode_sample_from_a_slice_of_mp3(tmp_path):
+    import shutil
+    import subprocess
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("sem ffmpeg")
+    mp3 = tmp_path / "a.mp3"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i",
+                    "sine=frequency=440:duration=10", "-b:a", "64k", str(mp3)], check=True)
+    data = mp3.read_bytes()
+    piece = data[len(data) // 3: len(data) // 3 + 40000]   # cortado a meio de um frame
+    wav = decode_sample(piece, ".mp3", 4, tmp_path)
+    assert wav.exists() and wav.stat().st_size > 10000

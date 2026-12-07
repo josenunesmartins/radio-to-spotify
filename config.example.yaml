@@ -48,6 +48,8 @@ stations:
     playlist: Rádio Voz de Alenquer — o que tocou
     # Esta rádio envia "ARTISTA - TÍTULO" no stream, por isso não precisa de reconhecimento.
     source: auto
+    # Cada ligação ao stream começa com ~10 s de publicidade da própria rádio.
+    preroll_seconds: 10
     ignore_patterns:
       - "^radio alenquer$"
 

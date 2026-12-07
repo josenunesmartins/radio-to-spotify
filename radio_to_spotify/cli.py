@@ -8,6 +8,7 @@ import os
 import signal
 import sys
 import threading
+import time
 
 from . import __version__
 from .config import ConfigError, Settings, Station, find_config, load_settings
@@ -108,23 +109,20 @@ def cmd_run(args, settings: Settings) -> int:
         for s in stations
     ]
 
-    if args.once:
-        main_thread = threading.current_thread()
-        main_name = main_thread.name
-        for w in workers:
-            main_thread.name = w.station.slug  # para os logs dizerem de que rádio são
-            try:
-                w.run_once()
-            except Exception as exc:
-                log.error("%s: %s", w.station.name, exc)
-                log.debug("Detalhe:", exc_info=True)
-        main_thread.name = main_name
-        history.close()
-        return 0
+    # Limites: o programa só corre sem fim com --forever.
+    max_runs = 1 if args.once else args.runs
+    deadline = time.monotonic() + args.minutes * 60 if args.minutes else None
 
-    threads = [threading.Thread(target=w.run_forever, name=w.station.slug, daemon=True)
+    threads = [threading.Thread(target=w.run, args=(max_runs, deadline), name=w.station.slug,
+                                daemon=True)
                for w in workers]
-    log.info("radio-to-spotify %s — %d rádio(s)%s", __version__, len(threads),
+    if args.forever:
+        limit = "sem limite (--forever)"
+    elif max_runs:
+        limit = f"{max_runs} verificação(ões) por rádio"
+    else:
+        limit = f"{args.minutes} min"
+    log.info("radio-to-spotify %s — %d rádio(s), %s%s", __version__, len(threads), limit,
              " [dry-run]" if args.dry_run else "")
     for t in threads:
         t.start()
@@ -153,7 +151,8 @@ def cmd_check(args, settings: Settings) -> int:
             extra = " + playlist por omissão" if prog.also_default else ""
             print(f"   programa: {prog.name} -> {prog.playlist}{extra}  [{', '.join(how)}]")
         try:
-            title = read_icy_title(s.stream_url)
+            # Espera pela publicidade do início da ligação (preroll) e mais um pouco.
+            title = read_icy_title(s.stream_url, wait_seconds=s.preroll_seconds + 10)
             if title is None:
                 print("   a rádio não envia metadados ICY: só o reconhecimento de áudio funciona")
             elif not title:
@@ -206,6 +205,16 @@ def cmd_history(args, settings: Settings) -> int:
     return 0
 
 
+def _positive_int(value: str) -> int:
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"tem de ser um número inteiro: {value!r}")
+    if n < 1:
+        raise argparse.ArgumentTypeError("tem de ser pelo menos 1")
+    return n
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="radio2spotify",
@@ -231,7 +240,15 @@ def main(argv: list[str] | None = None) -> int:
 
     p_run = sub.add_parser("run", parents=[common], help="arrancar o serviço")
     p_run.add_argument("-s", "--station", action="append", help="só esta rádio (repetível)")
-    p_run.add_argument("--once", action="store_true", help="um único ciclo e sair")
+    limit = p_run.add_mutually_exclusive_group(required=True)
+    limit.add_argument("--once", action="store_true",
+                       help="uma verificação por rádio e sair (= --runs 1)")
+    limit.add_argument("--runs", type=_positive_int, metavar="N",
+                       help="N verificações por rádio (uma a cada interval_seconds) e sair")
+    limit.add_argument("--minutes", type=_positive_int, metavar="M",
+                       help="correr durante M minutos e sair")
+    limit.add_argument("--forever", action="store_true",
+                       help="correr sem fim, até ser parado (é o que o serviço usa)")
     p_run.add_argument("--dry-run", action="store_true",
                        help="procura no Spotify mas não adiciona nada")
     p_run.add_argument("--no-spotify", action="store_true",

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import queue
 import re
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -14,7 +16,7 @@ from .history import History
 from .programs import Program, resolve_program
 from .recognize import Recognizer
 from .song import Song, parse_stream_title, stream_program_name
-from .stream import read_icy_title, record_sample
+from .stream import StreamListener, decode_sample, read_icy_title, record_sample
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +46,9 @@ class StationWorker:
         # Último nome de programa enviado no stream (mantém-se durante a publicidade
         # e as músicas, até a rádio enviar outro).
         self.stream_program: Optional[str] = None
+        self.listener: Optional[StreamListener] = None
+        self._events: "queue.Queue[str]" = queue.Queue()
+        self._process_lock = threading.Lock()
         self._tz = None
         if station.timezone:
             from zoneinfo import ZoneInfo
@@ -51,22 +56,101 @@ class StationWorker:
 
     # ---------- ciclo ----------
 
-    def run_forever(self) -> None:
-        self.log.info("A ouvir %s (%s), a cada %ss", self.station.name,
-                      self.station.source, self.station.interval_seconds)
-        failures = 0
+    def run(self, max_runs: Optional[int] = None, deadline: Optional[float] = None) -> None:
+        """Ouve a rádio com uma ligação contínua ao stream.
+
+        Para quando fizer max_runs verificações, quando chegar a deadline
+        (time.monotonic()) ou quando o stop_event for ativado. Sem nenhum dos
+        limites, corre até ser parado.
+        """
+        st = self.station
+        limits = []
+        if max_runs:
+            limits.append(f"{max_runs} verificação(ões)")
+        if deadline:
+            limits.append(f"{(deadline - time.monotonic()) / 60:.0f} min")
+        self.log.info("A ouvir %s (%s), verificação a cada %ss%s", st.name, st.source,
+                      st.interval_seconds, f"; limite: {', '.join(limits)}" if limits else "")
+        self.listener = StreamListener(
+            st.stream_url, st.slug,
+            buffer_seconds=max(st.sample_seconds * 3, 60),
+            preroll_seconds=st.preroll_seconds,
+            on_title=self._events.put,
+        )
+        self.listener.start()
+        try:
+            self._loop(max_runs, deadline)
+        finally:
+            self.listener.stop()
+            self.listener.join(timeout=10)
+            self.log.info("Parado.")
+
+    def _loop(self, max_runs: Optional[int], deadline: Optional[float]) -> None:
+        st = self.station
+        # Primeira verificação: quando já houver áudio limpo e/ou título, com um limite.
+        first_wait = st.preroll_seconds + st.sample_seconds + 30
+        next_check = time.monotonic() + first_wait
+        runs = 0
         while not self.stop_event.is_set():
+            now = time.monotonic()
+            if deadline and now >= deadline:
+                self.log.info("Fim do tempo definido.")
+                return
+            if runs == 0 and self._ready():
+                next_check = now
+            timeout = max(0.0, next_check - now)
+            if deadline:
+                timeout = min(timeout, max(0.0, deadline - now))
             try:
-                self.run_once()
-                failures = 0
-                wait = self.station.interval_seconds
-            except Exception as exc:  # um erro numa rádio não pode parar as outras
-                failures += 1
-                wait = min(self.station.interval_seconds * (2 ** min(failures, 4)), 1800)
-                self.log.warning("Erro (%s). Nova tentativa em %ss.", exc, wait)
-                self.log.debug("Detalhe:", exc_info=True)
-            self.stop_event.wait(wait)
-        self.log.info("Parado.")
+                raw = self._events.get(timeout=min(timeout, 1.0))
+                self._safe(self.on_stream_title, raw)
+                continue
+            except queue.Empty:
+                pass
+            if time.monotonic() < next_check:
+                continue
+            self._safe(self.check)
+            runs += 1
+            if max_runs and runs >= max_runs:
+                self.log.info("Feitas %d verificação(ões).", runs)
+                return
+            next_check = time.monotonic() + st.interval_seconds
+
+    def _ready(self) -> bool:
+        # Conta o que já chegou (título ou áudio limpo), mesmo que a ligação tenha
+        # caído entretanto: o leitor volta a ligar sozinho.
+        lst = self.listener
+        if lst is None:
+            return False
+        if self.station.source == "metadata":
+            return bool(lst.title) or lst.has_icy is False
+        return lst.clean_seconds() >= self.station.sample_seconds or (
+            self.station.source == "auto" and bool(lst.title)
+            and parse_stream_title(lst.title) is not None)
+
+    def _safe(self, fn, *args) -> None:
+        try:
+            fn(*args)
+        except Exception as exc:  # um erro numa verificação não pode parar a rádio
+            self.log.warning("Erro (%s).", exc)
+            self.log.debug("Detalhe:", exc_info=True)
+
+    def on_stream_title(self, raw: str) -> None:
+        """Chamado quando o título no stream muda: as músicas que vêm nos metadados
+        são tratadas logo, sem esperar pela verificação seguinte."""
+        self.log.debug("Título no stream mudou: %r", raw)
+        self._update_stream_program(raw)
+        if self.station.source in ("auto", "metadata") and raw:
+            song = parse_stream_title(raw)
+            if song:
+                self.process(song)
+
+    def check(self) -> Optional[Song]:
+        """Uma verificação (de interval_seconds em interval_seconds)."""
+        return self.run_once()
+
+    def run_forever(self) -> None:
+        self.run()
 
     def run_once(self) -> Song | None:
         self.log.debug("--- Verificação (%s, source=%s)", self.station.stream_url,
@@ -75,6 +159,13 @@ class StationWorker:
         if song is None:
             self.log.debug("Nenhuma música detetada nesta verificação.")
             return None
+        return self.process(song)
+
+    def process(self, song: Song) -> Song | None:
+        with self._process_lock:
+            return self._process(song)
+
+    def _process(self, song: Song) -> Song | None:
         self.log.debug("Detetado: artista=%r, título=%r (via %s)", song.artist, song.title,
                        song.source)
         pattern = self._ignored_by(song)
@@ -105,8 +196,13 @@ class StationWorker:
     def detect(self) -> Song | None:
         source = self.station.source
         raw = None
-        if self._needs_stream_title():
-            raw = read_icy_title(self.station.stream_url)
+        if self.listener is not None:
+            raw = self.listener.title  # já lido pela ligação contínua
+            self.log.debug("Título no stream (StreamTitle): %r", raw)
+            self._update_stream_program(raw)
+        elif self._needs_stream_title():
+            raw = read_icy_title(self.station.stream_url,
+                                 wait_seconds=self.station.preroll_seconds)
             self.log.debug("Título no stream (StreamTitle): %r", raw)
             self._update_stream_program(raw)
         if source in ("auto", "metadata"):
@@ -127,9 +223,27 @@ class StationWorker:
         if self.recognizer is None:
             self.log.debug("Reconhecimento de áudio indisponível (sem ffmpeg ou sem Shazam/AudD).")
             return None
-        self.log.debug("A gravar %ss do stream para reconhecer com %s...",
-                       self.station.sample_seconds, self.recognizer.name)
-        sample = record_sample(self.station.stream_url, self.station.sample_seconds, self.workdir)
+        st = self.station
+        lst = self.listener
+        if lst is not None and lst.bufferable:
+            if lst.in_ad():
+                self.log.debug("Publicidade a passar (preroll ou marcada no stream): "
+                               "sem reconhecimento nesta verificação.")
+                return None
+            data = lst.snapshot(st.sample_seconds)
+            if data is None:
+                self.log.debug("Ainda não há %ss de áudio limpo na ligação contínua.",
+                               st.sample_seconds)
+                return None
+            self.log.debug("A reconhecer os últimos %ss da ligação contínua com %s...",
+                           st.sample_seconds, self.recognizer.name)
+            sample = decode_sample(data, lst.extension, st.sample_seconds, self.workdir)
+        else:
+            # Formatos que não se podem guardar aos bocados (ex.: Ogg, HLS): grava à parte.
+            self.log.debug("A gravar %ss do stream para reconhecer com %s...",
+                           st.sample_seconds, self.recognizer.name)
+            sample = record_sample(st.stream_url, st.sample_seconds, self.workdir,
+                                   skip_seconds=st.preroll_seconds)
         try:
             song = self.recognizer.recognize(sample)
         finally:

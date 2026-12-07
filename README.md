@@ -65,7 +65,8 @@ O `check` mostra a música que está a tocar em cada rádio. Depois:
    ```
 
 6. **Escolhe como o deixar a correr:**
-   - à mão, na pasta do projeto: `./radio2spotify run` (Ctrl+C para parar);
+   - à mão, na pasta do projeto, durante um tempo: `./radio2spotify run --minutes 60`
+     (ou `--forever` para correr até carregares em Ctrl+C);
    - instalado para ti, como serviço: `./radio2spotify --install` e depois
      `radio2spotify --enable-service`;
    - instalado no sistema, como serviço: `./radio2spotify --install-system` e depois
@@ -80,11 +81,17 @@ Em modo local escreve `./radio2spotify`; depois de instalado, só `radio2spotify
 | `check` | Testa os streams, mostra o que está a tocar e que credenciais faltam |
 | `login` | Autoriza o acesso à tua conta Spotify e mostra o `SPOTIFY_REFRESH_TOKEN` (uma vez) |
 | `eval "$(radio2spotify --env)"` | Pergunta as credenciais em falta (e faz o login se preciso) e deixa-as definidas no terminal |
-| `run` | Corre para todas as rádios ativas, até Ctrl+C |
-| `run --once` | Faz um único ciclo e sai |
+| `run --once` | Uma verificação por rádio e sai (= `--runs 1`) |
+| `run --runs N` | N verificações por rádio (uma a cada `interval_seconds`) e sai |
+| `run --minutes M` | Corre durante M minutos e sai |
+| `run --forever` | Corre sem fim, até Ctrl+C ou até o serviço ser parado |
 | `run --dry-run` | Procura as músicas no Spotify mas não as adiciona |
 | `run --no-spotify` | Só deteta e regista o que toca, sem Spotify |
 | `run -s "Nome"` | Só essa rádio (pode repetir-se) |
+
+O `run` exige sempre um limite: `--once`, `--runs N`, `--minutes M` ou `--forever`. Sem
+nenhum deles não arranca, para nunca ficar a correr sem fim por engano. O serviço
+(`--enable-service`) usa `--forever`.
 | `history [-n 50] [-p]` | Últimas músicas detetadas, o programa e o que lhes aconteceu (`-p`: também a playlist) |
 | `-v` | Mais detalhe nos logs (ver [Ver o que o programa está a fazer](#ver-o-que-o-programa-está-a-fazer--v)) — antes ou depois do comando: `-v run` ou `run -v` |
 | `-c ficheiro.yaml` | Usa outro ficheiro de configuração |
@@ -134,7 +141,7 @@ Exemplo com `-v`:
 ```
 
 Para o serviço correr com `-v`, edita a linha `ExecStart` do serviço (`radio2spotify --paths`
-mostra onde está) para `... -v run` e reinicia-o; os detalhes aparecem no `journalctl`.
+mostra onde está) para `... -v run --forever` e reinicia-o; os detalhes aparecem no `journalctl`.
 
 Opções de instalação e serviço:
 
@@ -262,6 +269,7 @@ Cada rádio tem:
 | `playlist` | Playlist por omissão: ID, link `open.spotify.com/playlist/...`, ou **nome** (criada se não existir). Opcional se houver `programs` |
 | `programs` | Programas da rádio, cada um com a sua playlist — ver [Uma playlist por programa](#uma-playlist-por-programa) |
 | `timezone` | Fuso horário da grelha dos programas (ex.: `Europe/Lisbon`); por omissão, o do sistema |
+| `preroll_seconds` | Segundos de publicidade que a rádio põe no início de cada ligação (ex.: 10 na Voz de Alenquer); esse áudio é ignorado. Por omissão 0 |
 | `source` | `auto` (título do stream, senão áudio), `metadata` ou `audio` |
 | `interval_seconds` | De quanto em quanto tempo verifica, em segundos (por omissão 120; mín. 15) |
 | `recognizer` | `shazam` ou `audd` |
@@ -410,21 +418,46 @@ O `login` também pode ser feito no contentor: `docker compose run --rm radio2sp
                                          histórico (SQLite): evita repetidos
 ```
 
-Para cada rádio, de X em X segundos:
+Para cada rádio, o programa mantém **uma ligação contínua** ao stream, como um ouvinte
+normal, enquanto estiver a correr:
 
-1. **Deteta a música.** Primeiro tenta ler o título que a rádio envia no próprio stream
-   (metadados ICY): no formato `"ARTISTA - TÍTULO"` ou em XML com etiquetas de artista e
-   título, como fazem as rádios da Bauer Media (Smooth FM e outras). É instantâneo e gratuito. Se a rádio não enviar
-   título, grava um excerto com o `ffmpeg` e reconhece-o com o **Shazam** (gratuito, via
-   [shazamio](https://github.com/shazamio/ShazamIO)) ou com o **AudD** (pago, com chave).
-2. **Ignora o que não é música** (jingles, publicidade, nome da rádio) com expressões
+1. **Deteta a música.** Lê o título que a rádio envia no próprio stream (metadados ICY) à
+   medida que chega: no formato `"ARTISTA - TÍTULO"` ou em XML com etiquetas de artista e
+   título, como fazem as rádios da Bauer Media (Smooth FM e outras). Uma música que vem
+   nos metadados é tratada logo, sem esperar pela verificação seguinte. Se a rádio não
+   enviar o título da música, de `interval_seconds` em `interval_seconds` reconhece os
+   últimos segundos de áudio da ligação com o **Shazam** (gratuito, via
+   [shazamio](https://github.com/shazamio/ShazamIO)) ou com o **AudD** (pago).
+2. **Ignora a publicidade.** O áudio dos primeiros `preroll_seconds` de cada ligação e o que
+   a rádio marca como publicidade nos metadados (`adw_ad`) não é usado no reconhecimento.
+   Como a ligação fica aberta, a publicidade do início só passa uma vez (e de novo se a
+   ligação cair e o programa voltar a ligar).
+3. **Ignora o que não é música** (jingles, publicidade, nome da rádio) com expressões
    regulares configuráveis, e ignora a música se for a mesma da última vez.
-3. **Procura no Spotify** e só aceita o resultado se for parecido com o que foi detetado
+4. **Procura no Spotify** e só aceita o resultado se for parecido com o que foi detetado
    (`min_match_score`), para não adicionar músicas erradas.
-4. **Adiciona à playlist**, a não ser que já lá esteja.
-5. **Regista tudo** num histórico SQLite (`radio2spotify history`).
+5. **Adiciona à playlist** (a do programa ou a por omissão), a não ser que já lá esteja.
+6. **Regista tudo** num histórico SQLite (`radio2spotify history`).
+
+A ligação contínua recebe o stream inteiro enquanto o programa corre: a 128 kbps são cerca
+de 1,4 GB por dia, por rádio (o dobro a 256 kbps). Formatos que não se podem guardar aos
+bocados (Ogg, HLS) continuam a ser gravados à parte em cada reconhecimento.
 
 Cada rádio corre na sua própria thread; um erro numa rádio não afeta as outras.
+
+## O que o servidor da rádio vê
+
+Quando o programa se liga a um stream, o servidor da rádio recebe o mesmo que de qualquer
+leitor de rádio:
+
+- o **endereço IP** de onde vem a ligação, a hora e quanto tempo ficou ligado;
+- um pedido HTTP com `User-Agent: radio-to-spotify/1.0 (+https://github.com/)`,
+  `Icy-MetaData: 1` (pede os títulos no stream) e os cabeçalhos habituais (`Accept`,
+  `Accept-Encoding`, `Connection`). Nos formatos gravados à parte (Ogg, HLS) quem liga é o
+  `ffmpeg`, com o mesmo `User-Agent`.
+
+Não envia contas, cookies nem nada do Spotify. Para o servidor, é um ouvinte com o nome
+`radio-to-spotify` no `User-Agent` (aparece assim nas estatísticas da rádio).
 
 ## Notas
 
