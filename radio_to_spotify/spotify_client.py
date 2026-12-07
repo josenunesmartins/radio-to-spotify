@@ -7,7 +7,10 @@ import os
 import re
 import sys
 import threading
+import time
 from dataclasses import dataclass
+
+import requests
 import spotipy
 from spotipy.cache_handler import MemoryCacheHandler
 from spotipy.oauth2 import SpotifyOAuth
@@ -20,6 +23,55 @@ SCOPES = "playlist-read-private playlist-modify-public playlist-modify-private"
 DEFAULT_REDIRECT_URI = "http://127.0.0.1:8888/callback"
 _PLAYLIST_ID = re.compile(r"^[A-Za-z0-9]{22}$")
 _PLAYLIST_URL = re.compile(r"open\.spotify\.com/playlist/([A-Za-z0-9]{22})")
+
+
+# Esperas (segundos) entre tentativas quando o Spotify falha por um problema passageiro.
+RETRY_DELAYS = (2, 5, 15)
+_TRANSIENT_STATUS = {429, 500, 502, 503, 504}
+
+
+class SpotifyUnavailable(RuntimeError):
+    """O Spotify não respondeu, mesmo depois de várias tentativas."""
+
+
+def is_transient(exc: BaseException) -> bool:
+    """Erro de rede ou do lado do Spotify, que pode passar se se tentar de novo."""
+    if isinstance(exc, (requests.exceptions.ConnectionError, requests.exceptions.Timeout)):
+        return True
+    if isinstance(exc, spotipy.SpotifyException):
+        return exc.http_status in _TRANSIENT_STATUS
+    return False
+
+
+class _Retrying:
+    """Envolve o cliente do spotipy: cada chamada é tentada de novo (com esperas
+    crescentes) quando falha por um problema passageiro, incluindo a renovação do
+    token, que o spotipy faz sem novas tentativas."""
+
+    def __init__(self, client):
+        self._client = client
+
+    def __getattr__(self, name):
+        attr = getattr(self._client, name)
+        if not callable(attr):
+            return attr
+
+        def call(*args, **kwargs):
+            for attempt, delay in enumerate((*RETRY_DELAYS, None), start=1):
+                try:
+                    return attr(*args, **kwargs)
+                except Exception as exc:
+                    if not is_transient(exc):
+                        raise
+                    if delay is None:
+                        raise SpotifyUnavailable(
+                            f"o Spotify não respondeu depois de {attempt} tentativas "
+                            f"({type(exc).__name__}: {exc})") from exc
+                    log.warning("Spotify: falha passageira em %s (%s). Nova tentativa %d/%d "
+                                "daqui a %ss.", name, type(exc).__name__, attempt + 1,
+                                len(RETRY_DELAYS) + 1, delay)
+                    time.sleep(delay)
+        return call
 
 
 @dataclass
@@ -114,12 +166,12 @@ class SpotifyPlaylists:
         for var in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET"):
             _require_env(var)
         auth = build_auth(_require_env("SPOTIFY_REFRESH_TOKEN"))
-        if not auth.validate_token(auth.cache_handler.get_cached_token()):
+        if not _Retrying(auth).validate_token(auth.cache_handler.get_cached_token()):
             raise RuntimeError(
                 "O SPOTIFY_REFRESH_TOKEN não é válido. Gera um novo com: "
                 "radio2spotify login"
             )
-        self.sp = spotipy.Spotify(auth_manager=auth, requests_timeout=20, retries=3)
+        self.sp = _Retrying(spotipy.Spotify(auth_manager=auth, requests_timeout=20, retries=3))
         self._lock = threading.Lock()
         self.last_best: TrackMatch | None = None
         self.last_count = 0

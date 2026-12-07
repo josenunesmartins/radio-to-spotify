@@ -614,3 +614,97 @@ def test_decode_sample_from_a_slice_of_mp3(tmp_path):
     piece = data[len(data) // 3: len(data) // 3 + 40000]   # cortado a meio de um frame
     wav = decode_sample(piece, ".mp3", 4, tmp_path)
     assert wav.exists() and wav.stat().st_size > 10000
+
+
+# ---------- #1: falhas passageiras do Spotify não fazem perder músicas ----------
+
+def test_retrying_recovers_from_transient_errors(monkeypatch):
+    import requests
+
+    from radio_to_spotify import spotify_client as sc
+
+    monkeypatch.setattr(sc, "RETRY_DELAYS", (0, 0, 0))
+    calls = []
+
+    class Client:
+        def search(self, q):
+            calls.append(q)
+            if len(calls) < 3:
+                raise requests.exceptions.ConnectionError("Remote end closed connection")
+            return "ok"
+
+        def bad(self):
+            raise ValueError("não é de rede")
+
+        def down(self):
+            raise requests.exceptions.Timeout("sem resposta")
+
+    r = sc._Retrying(Client())
+    assert r.search("x") == "ok" and len(calls) == 3
+    with pytest.raises(ValueError):                 # erros que não são de rede: sem novas tentativas
+        r.bad()
+    with pytest.raises(sc.SpotifyUnavailable, match="4 tentativas"):
+        r.down()
+
+
+def test_token_refresh_disconnect_is_retried(monkeypatch):
+    """Reproduz a issue #1: o Spotify fecha a ligação ao renovar o token, a meio da pesquisa."""
+    from unittest import mock
+
+    import requests
+
+    from radio_to_spotify import spotify_client as sc
+
+    monkeypatch.setattr(sc, "RETRY_DELAYS", (0, 0, 0))
+    for var, val in (("SPOTIFY_CLIENT_ID", "id"), ("SPOTIFY_CLIENT_SECRET", "s"),
+                     ("SPOTIFY_REFRESH_TOKEN", "rt")):
+        monkeypatch.setenv(var, val)
+
+    def token_response():
+        r = mock.Mock(status_code=200)
+        r.raise_for_status = lambda: None
+        r.json.return_value = {"access_token": "AT", "expires_in": 3600,
+                               "scope": sc.SCOPES, "token_type": "Bearer"}
+        return r
+
+    disconnect = requests.exceptions.ConnectionError(
+        "('Connection aborted.', RemoteDisconnected('Remote end closed connection'))")
+    search = mock.Mock(status_code=200, headers={}, text="{}", reason="OK")
+    search.raise_for_status = lambda: None
+    search.json.return_value = {"tracks": {"items": [
+        {"uri": "spotify:track:1", "name": "Walking On Sunshine",
+         "artists": [{"name": "Katrina and the Waves"}]}]}}
+    with mock.patch("requests.Session.post",
+                    side_effect=[token_response(), disconnect, token_response()]), \
+         mock.patch("requests.Session.request", return_value=search):
+        client = sc.SpotifyPlaylists()
+        client.sp.auth_manager.cache_handler.token_info["expires_at"] = 0   # token expirado
+        match = client.find_track(Song("Katrina and the Waves", "Walking On Sunshine"), 0.6)
+    assert match is not None and match.uri == "spotify:track:1"
+
+
+def test_song_stays_pending_while_spotify_is_down(tmp_path, monkeypatch, caplog):
+    import logging
+
+    from radio_to_spotify.spotify_client import SpotifyUnavailable
+
+    sp = FakeSpotify()
+    down = {"n": 1}
+    real_find = sp.find_track
+
+    def find_track(song, min_score):
+        if down["n"]:
+            down["n"] -= 1
+            raise SpotifyUnavailable("o Spotify não respondeu depois de 4 tentativas")
+        return real_find(song, min_score)
+
+    sp.find_track = find_track
+    w, history = _worker(tmp_path, monkeypatch, ["Katrina - Sunshine", "Katrina - Sunshine"], sp)
+    with caplog.at_level(logging.INFO):
+        w.check()                    # Spotify em baixo: fica pendente, não se perde
+        assert sp.added == [] and len(w._pending) == 1
+        assert history.recent(1)[0][4] == "error"
+        w.check()                    # Spotify de volta: a pendente é adicionada
+    assert sp.added == ["spotify:track:sunshine"] and w._pending == []
+    assert [r[4] for r in history.recent(5)][:2] == ["added", "error"]
+    assert "Fica pendente" in caplog.text

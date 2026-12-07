@@ -15,6 +15,7 @@ from .config import Station
 from .history import History
 from .programs import Program, resolve_program
 from .recognize import Recognizer
+from .spotify_client import SpotifyUnavailable
 from .song import Song, parse_stream_title, stream_program_name
 from .stream import StreamListener, decode_sample, read_icy_title, record_sample
 
@@ -49,6 +50,9 @@ class StationWorker:
         self.listener: Optional[StreamListener] = None
         self._events: "queue.Queue[str]" = queue.Queue()
         self._process_lock = threading.Lock()
+        # Músicas que ficaram por tratar porque o Spotify não respondeu:
+        # (música, programa, como foi identificado). Tentadas em cada verificação.
+        self._pending: list[tuple[Song, Optional[Program], str]] = []
         self._tz = None
         if station.timezone:
             from zoneinfo import ZoneInfo
@@ -147,7 +151,23 @@ class StationWorker:
 
     def check(self) -> Optional[Song]:
         """Uma verificação (de interval_seconds em interval_seconds)."""
+        self.retry_pending()
         return self.run_once()
+
+    def retry_pending(self) -> None:
+        """Volta a tentar as músicas que ficaram pendentes por o Spotify falhar."""
+        if not self._pending:
+            return
+        self.log.info("A tentar outra vez %d música(s) pendente(s) no Spotify.",
+                      len(self._pending))
+        with self._process_lock:
+            for song, program, how in list(self._pending):
+                self._pending.remove((song, program, how))
+                self.log.info("Pendente: %s", song)
+                if self.handle_song(song, resolved=(program, how)) == "error":
+                    break  # o Spotify continua em baixo: as restantes ficam para depois
+
+    MAX_PENDING = 100
 
     def run_forever(self) -> None:
         self.run()
@@ -282,9 +302,13 @@ class StationWorker:
 
     # ---------- Spotify ----------
 
-    def handle_song(self, song: Song) -> str:
-        """Devolve o estado final (o da última playlist, se houver várias)."""
-        program, how = self.current_program()
+    def handle_song(self, song: Song,
+                    resolved: Optional[tuple[Optional[Program], str]] = None) -> str:
+        """Devolve o estado final (o da última playlist, se houver várias).
+
+        resolved: programa já identificado (ao tentar de novo uma música pendente,
+        conta o programa da altura em que foi detetada, não o atual)."""
+        program, how = resolved if resolved is not None else self.current_program()
         pname = program.name if program else None
         if self.station.programs:
             if program:
@@ -305,6 +329,23 @@ class StationWorker:
             for pl in targets:
                 self.history.record(self.station.name, song, "dry_run", program=pname, playlist=pl)
             return "dry_run"
+        try:
+            return self._to_spotify(song, targets, pname)
+        except SpotifyUnavailable as exc:
+            self.log.warning("  Não adicionada (por agora): %s ao tratar %s. Fica pendente; "
+                             "nova tentativa na próxima verificação.", exc, song)
+            for pl in targets:
+                self.history.record(self.station.name, song, "error", program=pname,
+                                    playlist=pl)
+            if not any(s.key == song.key for s, _, _ in self._pending):
+                self._pending.append((song, program, how))
+                if len(self._pending) > self.MAX_PENDING:
+                    dropped = self._pending.pop(0)
+                    self.log.warning("Demasiadas músicas pendentes: %s foi descartada.",
+                                     dropped[0])
+            return "error"
+
+    def _to_spotify(self, song: Song, targets: list[str], pname: Optional[str]) -> str:
         match = self.spotify.find_track(song, self.station.min_match_score)
         if match is None:
             best = getattr(self.spotify, "last_best", None)
