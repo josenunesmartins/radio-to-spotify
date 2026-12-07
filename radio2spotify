@@ -129,8 +129,8 @@ make_venv() {  # make_venv <dir> <with_audio> [priv]
         echo "A instalar o reconhecimento de áudio (Shazam) ..."
         if ! "$venv/bin/python" -c 'import platform, sys; sys.exit(platform.machine() not in ("x86_64", "AMD64", "aarch64", "arm64"))'; then
             echo "Este sistema não é de 64 bits: o Shazam vai ser compilado a partir do código-fonte." >&2
-            echo "É preciso o Rust (https://rustup.rs), o cmake e um compilador de C; pode demorar bastante tempo." >&2
-            command -v cargo >/dev/null || die "não encontrei o Rust (cargo). Instala-o com rustup e volta a tentar."
+            echo "É preciso o cmake e um compilador de C; o Rust, se não estiver instalado, é" >&2
+            echo "descarregado automaticamente para ~/.cache. Pode demorar bastante tempo." >&2
             command -v cmake >/dev/null || die "não encontrei o cmake (sudo apt install cmake)"
             command -v cc >/dev/null || die "não encontrei um compilador de C (sudo apt install build-essential)"
         fi
