@@ -363,7 +363,8 @@ O `login` também pode ser feito no contentor: `docker compose run --rm radio2sp
 Para cada rádio, de X em X segundos:
 
 1. **Deteta a música.** Primeiro tenta ler o título que a rádio envia no próprio stream
-   (metadados ICY, `"ARTISTA - TÍTULO"`). É instantâneo e gratuito. Se a rádio não enviar
+   (metadados ICY): no formato `"ARTISTA - TÍTULO"` ou em XML com etiquetas de artista e
+   título, como fazem as rádios da Bauer Media (Smooth FM e outras). É instantâneo e gratuito. Se a rádio não enviar
    título, grava um excerto com o `ffmpeg` e reconhece-o com o **Shazam** (gratuito, via
    [shazamio](https://github.com/shazamio/ShazamIO)) ou com o **AudD** (pago, com chave).
 2. **Ignora o que não é música** (jingles, publicidade, nome da rádio) com expressões

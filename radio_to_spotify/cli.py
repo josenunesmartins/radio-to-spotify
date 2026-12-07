@@ -51,8 +51,9 @@ def _recognizer_for(station: Station, settings: Settings):
     if station.recognizer == "shazam" and not shazam_available():
         log.warning(
             "%s: o Shazam (shazamio) não está instalado, por isso só é usado o título que a "
-            "rádio envia no stream. Para reconhecer áudio: pip install -r "
-            "requirements-audio.txt (Python 3.10+) ou recognizer: audd.", station.name)
+            "rádio envia no stream. Para reconhecer áudio, instala-o com "
+            "'./radio2spotify --with-audio check' (modo local) ou '--install --with-audio' "
+            "(Python 3.10+), ou usa recognizer: audd.", station.name)
         return None
     return build_recognizer(station.recognizer, settings.audd_api_token)
 

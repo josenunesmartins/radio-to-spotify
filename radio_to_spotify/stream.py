@@ -11,6 +11,8 @@ from pathlib import Path
 
 import requests
 
+from .song import fix_mojibake
+
 log = logging.getLogger("radio2spotify.stream")
 
 USER_AGENT = "radio-to-spotify/1.0 (+https://github.com/)"
@@ -34,8 +36,11 @@ def read_icy_title(url: str, timeout: float = 15.0) -> str | None:
     with requests.get(url, headers=headers, stream=True, timeout=timeout) as resp:
         resp.raise_for_status()
         metaint = resp.headers.get("icy-metaint")
+        icy_name = resp.headers.get("icy-name")
+        if icy_name:
+            icy_name = fix_mojibake(icy_name)  # os cabeçalhos HTTP chegam lidos como Latin-1
         log.debug("Stream: %s %s, icy-name=%r, icy-metaint=%r", resp.status_code,
-                  resp.headers.get("content-type"), resp.headers.get("icy-name"), metaint)
+                  resp.headers.get("content-type"), icy_name, metaint)
         if not metaint:
             log.debug("A rádio não envia metadados ICY (sem cabeçalho icy-metaint).")
             return None

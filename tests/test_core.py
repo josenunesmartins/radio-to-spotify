@@ -250,3 +250,34 @@ def test_log_reason_when_match_is_weak(tmp_path, monkeypatch, caplog):
     with caplog.at_level(logging.INFO):
         w.run_once()
     assert "semelhança 0.31, abaixo do mínimo 0.60" in caplog.text
+
+
+# ---------- títulos em XML (Smooth FM / Bauer Media) ----------
+
+SMOOTH_XML = (
+    '<?xml version="1.0" encoding="utf-8"?><RadioInfo><Table>'
+    '<DB_ALBUM_IMAGE>/OUTROS/1200x1200bb-851764.jpg</DB_ALBUM_IMAGE>'
+    '<DB_DALET_ARTIST_NAME>Rufus Thomas</DB_DALET_ARTIST_NAME>'
+    '<DB_DALET_TITLE_NAME>I Want To Be Loved</DB_DALET_TITLE_NAME>'
+    '<DB_LEAD_ARTIST_NAME>Rufus Thomas</DB_LEAD_ARTIST_NAME>'
+    '<DB_RADIO_NAME>Smooth FM</DB_RADIO_NAME></Table>'
+    '<AnimadorInfo><TITLE>João Vaz</TITLE><SHOW_NAME>João Vaz</SHOW_NAME></AnimadorInfo>'
+    '</RadioInfo>'
+)
+
+
+def test_parse_bauer_xml_title():
+    assert parse_stream_title(SMOOTH_XML) == Song("Rufus Thomas", "I Want To Be Loved", "metadata")
+
+
+def test_parse_xml_without_song_is_none():
+    # Entre músicas (publicidade, locutor) as etiquetas vêm vazias: não é música.
+    empty = SMOOTH_XML.replace("Rufus Thomas", "").replace("I Want To Be Loved", "")
+    assert parse_stream_title(empty) is None
+
+
+def test_parse_xml_entities_and_icy_wrapper():
+    xml = SMOOTH_XML.replace("I Want To Be Loved", "Love &amp; Happiness")
+    meta = f"StreamTitle='{xml}';StreamUrl='https://listenapi.planetradio.co.uk/x';"
+    assert parse_icy_metadata(meta) == xml
+    assert parse_stream_title(xml).title == "Love & Happiness"

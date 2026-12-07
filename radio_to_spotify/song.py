@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -56,11 +57,52 @@ def fix_mojibake(text: str) -> str:
     return text
 
 
+# Etiquetas de artista e título usadas por rádios que enviam XML no StreamTitle,
+# por ordem de preferência. Ex.: Bauer Media (Smooth FM, Rádio Comercial, M80...):
+#   <RadioInfo><Table><DB_DALET_ARTIST_NAME>Rufus Thomas</DB_DALET_ARTIST_NAME>
+#   <DB_DALET_TITLE_NAME>I Want To Be Loved</DB_DALET_TITLE_NAME>...
+_XML_ARTIST_TAGS = ("DB_DALET_ARTIST_NAME", "DB_LEAD_ARTIST_NAME", "artist", "ARTIST", "Artist")
+_XML_TITLE_TAGS = ("DB_DALET_TITLE_NAME", "title", "TITLE", "Title", "song", "SONG")
+
+
+def _xml_tag(text: str, tags: tuple[str, ...]) -> str:
+    """Primeiro valor não vazio de uma das etiquetas (sem interpretar o XML todo)."""
+    for tag in tags:
+        m = re.search(rf"<{tag}(?:\s[^>]*)?>(.*?)</{tag}>", text, re.DOTALL)
+        if m:
+            value = m.group(1).strip()
+            if value.startswith("<![CDATA[") and value.endswith("]]>"):
+                value = value[9:-3].strip()
+            value = html.unescape(value).strip()
+            if value:
+                return value
+    return ""
+
+
+def parse_xml_title(raw: str) -> Song | None:
+    """Lê artista e título de um StreamTitle em XML."""
+    # Nas rádios Bauer, o bloco <AnimadorInfo> tem um <TITLE> que é o nome do
+    # locutor, não da música: procura-se só dentro de <Table>, se existir.
+    table = re.search(r"<Table>(.*?)</Table>", raw, re.DOTALL)
+    scope = table.group(1) if table else raw
+    artist = _xml_tag(scope, _XML_ARTIST_TAGS)
+    title = _xml_tag(scope, _XML_TITLE_TAGS)
+    if artist and title:
+        return Song(artist=artist, title=title, source="metadata")
+    return None
+
+
 def parse_stream_title(raw: str) -> Song | None:
-    """Converte 'ARTISTA - TÍTULO' (formato habitual do Icecast/Shoutcast) numa Song."""
+    """Converte o StreamTitle numa Song.
+
+    Aceita 'ARTISTA - TÍTULO' (formato habitual do Icecast/Shoutcast) e XML com
+    etiquetas de artista e título (ex.: rádios da Bauer Media, como a Smooth FM).
+    """
     raw = fix_mojibake(raw).strip()
     if not raw:
         return None
+    if raw.startswith("<"):
+        return parse_xml_title(raw)
     for sep in (" - ", " – ", " — ", " / "):
         if sep in raw:
             artist, title = raw.split(sep, 1)
