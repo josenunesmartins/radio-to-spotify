@@ -193,7 +193,7 @@ class StreamListener(threading.Thread):
         self.read_timeout = read_timeout
         self.max_backoff = max_backoff
         self.log = logging.getLogger(f"radio2spotify.{name}")
-        self._stop = threading.Event()
+        self._stopping = threading.Event()
         self._lock = threading.Lock()
         self._resp = None
         # Estado da ligação atual
@@ -211,7 +211,7 @@ class StreamListener(threading.Thread):
     # ---------- controlo ----------
 
     def stop(self) -> None:
-        self._stop.set()
+        self._stopping.set()
         resp = self._resp
         if resp is not None:
             try:
@@ -250,12 +250,12 @@ class StreamListener(threading.Thread):
 
     def run(self) -> None:
         backoff = 5.0
-        while not self._stop.is_set():
+        while not self._stopping.is_set():
             try:
                 self._connect_and_read()
                 backoff = 5.0
             except Exception as exc:
-                if self._stop.is_set():
+                if self._stopping.is_set():
                     break
                 self.log.warning("Ligação ao stream perdida (%s). Nova ligação em %.0fs.",
                                  exc, backoff)
@@ -263,7 +263,7 @@ class StreamListener(threading.Thread):
             finally:
                 self.connected.clear()
                 self._resp = None
-            if self._stop.wait(backoff):
+            if self._stopping.wait(backoff):
                 break
             backoff = min(backoff * 2, self.max_backoff)
 
@@ -329,7 +329,7 @@ class StreamListener(threading.Thread):
             raw = resp.raw
             if metaint:
                 metaint = int(metaint)
-                while not self._stop.is_set():
+                while not self._stopping.is_set():
                     data = raw.read(metaint)
                     if len(data) < metaint:
                         raise ConnectionError("o servidor fechou a ligação")
@@ -341,7 +341,7 @@ class StreamListener(threading.Thread):
                     if length:
                         self._handle_meta(_decode(raw.read(length).rstrip(b"\x00")))
             else:
-                while not self._stop.is_set():
+                while not self._stopping.is_set():
                     data = raw.read(8192)
                     if not data:
                         raise ConnectionError("o servidor fechou a ligação")

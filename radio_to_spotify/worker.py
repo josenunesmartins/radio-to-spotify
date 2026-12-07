@@ -117,8 +117,10 @@ class StationWorker:
             next_check = time.monotonic() + st.interval_seconds
 
     def _ready(self) -> bool:
+        # Conta o que já chegou (título ou áudio limpo), mesmo que a ligação tenha
+        # caído entretanto: o leitor volta a ligar sozinho.
         lst = self.listener
-        if lst is None or not lst.connected.is_set():
+        if lst is None:
             return False
         if self.station.source == "metadata":
             return bool(lst.title) or lst.has_icy is False

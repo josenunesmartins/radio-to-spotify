@@ -559,7 +559,7 @@ def test_listener_marks_ads_from_metadata():
 def test_listener_reconnects():
     radio = _FakeRadio(["A - Um"] * 2, preroll=0)
     lst = StreamListener(radio.url, "teste", max_backoff=1)
-    lst._stop.wait = lambda t: lst._stop.is_set()   # sem esperar entre ligações
+    lst._stopping.wait = lambda t: lst._stopping.is_set()   # sem esperar entre ligações
     lst.start()
     try:
         assert _wait(lambda: lst.connections >= 2)
