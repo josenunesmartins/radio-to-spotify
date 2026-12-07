@@ -230,7 +230,7 @@ Type=simple
 User=$SYSTEM_USER
 Group=$SYSTEM_USER
 EnvironmentFile=$CREDS_FILE
-ExecStart="$BIN_PATH" run
+ExecStart="$BIN_PATH" run --forever
 Restart=always
 RestartSec=30
 NoNewPrivileges=yes
@@ -252,7 +252,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 EnvironmentFile=$CREDS_FILE
-ExecStart="$BIN_PATH" run
+ExecStart="$BIN_PATH" run --forever
 Restart=always
 RestartSec=30
 
