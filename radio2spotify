@@ -355,7 +355,12 @@ esac
 
 # Modo local: na primeira utilização cria o ambiente Python e o config.yaml.
 if [[ "$R2S_MODE" == local ]]; then
-    [[ -x "$VENV_DIR/bin/python" ]] || make_venv "$VENV_DIR" "$WITH_AUDIO"
+    if [[ ! -x "$VENV_DIR/bin/python" ]]; then
+        make_venv "$VENV_DIR" "$WITH_AUDIO"
+    elif [[ "$WITH_AUDIO" == 1 ]] && ! "$VENV_DIR/bin/python" -c 'import shazamio' 2>/dev/null; then
+        # O .venv já existe (ex.: uma tentativa anterior falhou): instala o que falta.
+        make_venv "$VENV_DIR" 1
+    fi
     if [[ ! -f "$CONFIG_FILE" ]]; then
         cp "$SRC_DIR/config.example.yaml" "$CONFIG_FILE"
         echo "Configuração criada a partir do exemplo: $CONFIG_FILE" >&2

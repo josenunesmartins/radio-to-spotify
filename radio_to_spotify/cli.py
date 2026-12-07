@@ -13,6 +13,7 @@ from . import __version__
 from .config import ConfigError, Settings, Station, find_config, load_settings
 from .history import History
 from .recognize import build_recognizer, shazam_available
+from .song import parse_stream_title
 from .stream import ffmpeg_available, read_icy_title
 
 log = logging.getLogger("radio2spotify")
@@ -144,8 +145,17 @@ def cmd_check(args, settings: Settings) -> int:
         print(f"   playlist: {s.playlist}   source: {s.source}")
         try:
             title = read_icy_title(s.stream_url)
-            print(f"   título no stream: {title!r}" if title
-                  else "   a rádio não envia título no stream (vai usar reconhecimento de áudio)")
+            if title is None:
+                print("   a rádio não envia metadados ICY: só o reconhecimento de áudio funciona")
+            elif not title:
+                print("   metadados ICY: sim, mas o título está vazio neste momento "
+                      "(publicidade, locução ou intervalo)")
+            else:
+                song = parse_stream_title(title)
+                shown = title if len(title) <= 120 else title[:117] + "..."
+                print(f"   título no stream: {shown!r}")
+                print(f"   -> música: {song}" if song
+                      else "   -> não parece uma música (sem artista e título reconhecíveis)")
         except Exception as exc:
             ok = False
             print(f"   ERRO a ligar ao stream: {exc}")

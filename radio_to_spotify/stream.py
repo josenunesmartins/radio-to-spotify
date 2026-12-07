@@ -30,7 +30,8 @@ def _decode(raw: bytes) -> str:
 def read_icy_title(url: str, timeout: float = 15.0) -> str | None:
     """Lê o 'StreamTitle' que muitas rádios Icecast/Shoutcast enviam no stream.
 
-    Devolve None se a rádio não enviar metadados.
+    Devolve None se a rádio não enviar metadados ICY, e "" se os envia mas o
+    título está vazio neste momento (publicidade, locução, intervalo).
     """
     headers = {"Icy-MetaData": "1", "User-Agent": USER_AGENT}
     with requests.get(url, headers=headers, stream=True, timeout=timeout) as resp:
@@ -49,14 +50,14 @@ def read_icy_title(url: str, timeout: float = 15.0) -> str | None:
         raw.read(metaint)  # salta o bloco de áudio
         length_byte = raw.read(1)
         if not length_byte:
-            return None
+            return ""
         length = length_byte[0] * 16
         if length == 0:
             log.debug("Bloco de metadados ICY vazio (a rádio não enviou título).")
-            return None
+            return ""
         meta = _decode(raw.read(length).rstrip(b"\x00"))
     log.debug("Metadados ICY recebidos: %r", meta)
-    return parse_icy_metadata(meta)
+    return parse_icy_metadata(meta) or ""
 
 
 def parse_icy_metadata(meta: str) -> str | None:
