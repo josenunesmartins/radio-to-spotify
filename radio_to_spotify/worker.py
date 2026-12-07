@@ -5,12 +5,15 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 from .config import Station
 from .history import History
+from .programs import Program, resolve_program
 from .recognize import Recognizer
-from .song import Song, parse_stream_title
+from .song import Song, parse_stream_title, stream_program_name
 from .stream import read_icy_title, record_sample
 
 log = logging.getLogger(__name__)
@@ -37,7 +40,14 @@ class StationWorker:
         self.log = logging.getLogger(f"radio2spotify.{station.slug}")
         self._ignore = [re.compile(p, re.IGNORECASE) for p in station.ignore_patterns]
         self._last_raw_title: str | None = None
-        self._playlist_id: str | None = None
+        self._playlist_ids: dict[str, str] = {}
+        # Último nome de programa enviado no stream (mantém-se durante a publicidade
+        # e as músicas, até a rádio enviar outro).
+        self.stream_program: Optional[str] = None
+        self._tz = None
+        if station.timezone:
+            from zoneinfo import ZoneInfo
+            self._tz = ZoneInfo(station.timezone)
 
     # ---------- ciclo ----------
 
@@ -82,11 +92,24 @@ class StationWorker:
 
     # ---------- deteção ----------
 
+    def _needs_stream_title(self) -> bool:
+        return self.station.source in ("auto", "metadata") or any(
+            p.match for p in self.station.programs)
+
+    def _update_stream_program(self, raw: Optional[str]) -> None:
+        name = stream_program_name(raw)
+        if name and name != self.stream_program:
+            self.log.debug("Programa no stream: %r (antes: %r)", name, self.stream_program)
+            self.stream_program = name
+
     def detect(self) -> Song | None:
         source = self.station.source
-        if source in ("auto", "metadata"):
+        raw = None
+        if self._needs_stream_title():
             raw = read_icy_title(self.station.stream_url)
             self.log.debug("Título no stream (StreamTitle): %r", raw)
+            self._update_stream_program(raw)
+        if source in ("auto", "metadata"):
             if raw:
                 song = parse_stream_title(raw)
                 if song:
@@ -125,13 +148,48 @@ class StationWorker:
     def _is_ignored(self, song: Song) -> bool:
         return self._ignored_by(song) is not None
 
+    # ---------- programa e playlists de destino ----------
+
+    def now(self) -> datetime:
+        return datetime.now(self._tz) if self._tz else datetime.now()
+
+    def current_program(self) -> tuple[Optional[Program], str]:
+        return resolve_program(self.station.programs, self.now(), self.stream_program)
+
+    def targets(self, program: Optional[Program]) -> list[str]:
+        """Playlists para onde vai a música (pode ser nenhuma)."""
+        default = self.station.playlist
+        if program is None:
+            return [default] if default else []
+        out = [program.playlist]
+        if program.also_default and default and default != program.playlist:
+            out.append(default)
+        return out
+
     # ---------- Spotify ----------
 
     def handle_song(self, song: Song) -> str:
-        playlist = self.station.playlist
+        """Devolve o estado final (o da última playlist, se houver várias)."""
+        program, how = self.current_program()
+        pname = program.name if program else None
+        if self.station.programs:
+            if program:
+                self.log.debug("Programa: %r (identificado por %s)", program.name, how)
+            else:
+                self.log.debug("Nenhum programa da configuração corresponde (no stream: %r).",
+                               self.stream_program)
+        targets = self.targets(program)
+        if not targets:
+            self.log.info("  Não adicionada: nenhum programa corresponde (no stream: %r) e a "
+                          "rádio não tem playlist por omissão.", self.stream_program)
+            self.history.record(self.station.name, song, "no_playlist",
+                                program=self.stream_program)
+            return "no_playlist"
+
         if self.spotify is None:
             self.log.info("  Não adicionada: modo --no-spotify (só regista o que toca).")
-            self.history.record(self.station.name, song, "dry_run")
+            for pl in targets:
+                self.history.record(self.station.name, song, "dry_run", program=pname, playlist=pl)
             return "dry_run"
         match = self.spotify.find_track(song, self.station.min_match_score)
         if match is None:
@@ -143,27 +201,38 @@ class StationWorker:
                           f"{best.score:.2f}, abaixo do mínimo {self.station.min_match_score:.2f} "
                           "(min_match_score)")
             self.log.info("  Não adicionada: %s.", reason)
-            self.history.record(self.station.name, song, "not_found")
+            for pl in targets:
+                self.history.record(self.station.name, song, "not_found",
+                                    program=pname, playlist=pl)
             return "not_found"
         self.log.debug("Encontrada no Spotify: %s (%s, semelhança %.2f)", match, match.uri,
                        match.score)
+
+        status = ""
+        for playlist in targets:
+            status = self._add_to(song, match, playlist, pname)
+        return status
+
+    def _add_to(self, song: Song, match, playlist: str, program: Optional[str]) -> str:
+        where = f"{playlist!r}" + (f" (programa {program!r})" if program else "")
         if self.dry_run:
-            self.log.info("  Não adicionada: modo --dry-run. Seria adicionada a %r: %s (%s)",
-                          playlist, match, match.uri)
-            self.history.record(self.station.name, song, "dry_run", match.uri)
+            self.log.info("  Não adicionada: modo --dry-run. Seria adicionada a %s: %s (%s)",
+                          where, match, match.uri)
+            self.history.record(self.station.name, song, "dry_run", match.uri, program, playlist)
             return "dry_run"
-        playlist_id = self._get_playlist_id()
+        playlist_id = self._get_playlist_id(playlist)
         if self.station.skip_if_in_playlist and match.uri in self.spotify.playlist_uris(playlist_id):
-            self.log.info("  Não adicionada: %s já está na playlist %r.", match, playlist)
-            self.history.record(self.station.name, song, "already_in_playlist", match.uri)
+            self.log.info("  Não adicionada: %s já está na playlist %s.", match, where)
+            self.history.record(self.station.name, song, "already_in_playlist", match.uri,
+                                program, playlist)
             return "already_in_playlist"
         self.spotify.add_track(playlist_id, match.uri)
-        self.log.info("  Adicionada à playlist %r: %s", playlist, match)
+        self.log.info("  Adicionada à playlist %s: %s", where, match)
         self.log.debug("Playlist id %s, faixa %s", playlist_id, match.uri)
-        self.history.record(self.station.name, song, "added", match.uri)
+        self.history.record(self.station.name, song, "added", match.uri, program, playlist)
         return "added"
 
-    def _get_playlist_id(self) -> str:
-        if self._playlist_id is None:
-            self._playlist_id = self.spotify.resolve_playlist(self.station.playlist)
-        return self._playlist_id
+    def _get_playlist_id(self, playlist: str) -> str:
+        if playlist not in self._playlist_ids:
+            self._playlist_ids[playlist] = self.spotify.resolve_playlist(playlist)
+        return self._playlist_ids[playlist]

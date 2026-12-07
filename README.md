@@ -85,12 +85,13 @@ Em modo local escreve `./radio2spotify`; depois de instalado, só `radio2spotify
 | `run --dry-run` | Procura as músicas no Spotify mas não as adiciona |
 | `run --no-spotify` | Só deteta e regista o que toca, sem Spotify |
 | `run -s "Nome"` | Só essa rádio (pode repetir-se) |
-| `history [-n 50]` | Últimas músicas detetadas e o que lhes aconteceu |
+| `history [-n 50] [-p]` | Últimas músicas detetadas, o programa e o que lhes aconteceu (`-p`: também a playlist) |
 | `-v` | Mais detalhe nos logs (ver [Ver o que o programa está a fazer](#ver-o-que-o-programa-está-a-fazer--v)) — antes ou depois do comando: `-v run` ou `run -v` |
 | `-c ficheiro.yaml` | Usa outro ficheiro de configuração |
 
 No histórico, o estado de cada música é `added` (adicionada), `already_in_playlist`
-(já lá estava), `not_found` (não encontrada no Spotify) ou `dry_run` (ensaio).
+(já lá estava), `not_found` (não encontrada no Spotify), `dry_run` (ensaio) ou
+`no_playlist` (nenhum programa corresponde e a rádio não tem playlist por omissão).
 
 ### Ver o que o programa está a fazer (`-v`)
 
@@ -258,7 +259,9 @@ Cada rádio tem:
 |---|---|
 | `name` | Nome da rádio (único) |
 | `stream_url` | Endereço do stream (procura em [dir.xiph.org](https://dir.xiph.org) ou no site da rádio) |
-| `playlist` | ID da playlist, link `open.spotify.com/playlist/...`, ou **nome** (criada se não existir) |
+| `playlist` | Playlist por omissão: ID, link `open.spotify.com/playlist/...`, ou **nome** (criada se não existir). Opcional se houver `programs` |
+| `programs` | Programas da rádio, cada um com a sua playlist — ver [Uma playlist por programa](#uma-playlist-por-programa) |
+| `timezone` | Fuso horário da grelha dos programas (ex.: `Europe/Lisbon`); por omissão, o do sistema |
 | `source` | `auto` (título do stream, senão áudio), `metadata` ou `audio` |
 | `interval_seconds` | De quanto em quanto tempo verifica (mín. 15) |
 | `recognizer` | `shazam` ou `audd` |
@@ -272,6 +275,53 @@ Para acrescentar uma rádio: encontra o stream ([dir.xiph.org](https://dir.xiph.
 [radio-browser.info](https://www.radio-browser.info) ou o leitor do site da rádio — o
 endereço costuma acabar em `/stream`, `.mp3` ou `.aac`), junta-a à configuração, confirma
 com `radio2spotify check -s "Nome da rádio"` e reinicia o serviço.
+
+## Uma playlist por programa
+
+Dentro de cada rádio podes indicar programas, cada um com a sua playlist. A rádio
+continua a ter uma só ligação ao stream; a playlist é escolhida no momento em que cada
+música é adicionada:
+
+```yaml
+  - name: RUC
+    stream_url: https://stream.ruc.pt/high
+    source: audio
+    playlist: RUC — o que tocou          # por omissão (opcional)
+    programs:
+      - name: Mel e Tal
+        match: "^mel e tal"              # pelo nome que a rádio envia no stream
+        playlist: RUC — Mel e Tal
+      - name: Santos da Casa
+        schedule:                        # ou pela grelha
+          - days: todos
+            hours: "19:00-20:00"
+        playlist: RUC — Santos da Casa
+        also_default: true               # também para a playlist por omissão
+```
+
+Como cada programa é identificado (basta uma das formas corresponder):
+
+| Campo | Como funciona |
+|---|---|
+| `match` | Expressão regular comparada com o nome do programa que a rádio envia no stream, sem distinguir maiúsculas nem acentos. Apanha automaticamente as repetições e as mudanças de horário. Funciona com rádios que enviam o nome do programa: a RUC (no título do stream) e as rádios Bauer, como a Smooth FM (`<SHOW_NAME>`). |
+| `schedule` | Grelha: lista de `days` (`mon`..`sun` ou `seg`..`dom`, `todos`, `weekdays`, `weekend`) e `hours` (`"HH:MM-HH:MM"`; um intervalo que passa a meia-noite, como `"23:00-01:00"`, pertence ao dia em que começa). Para rádios que não enviam o nome do programa. As horas são as do sistema, ou as de `timezone:` na rádio (ex.: `Europe/Lisbon`). |
+
+Para onde vai cada música:
+
+| Situação | Playlist |
+|---|---|
+| Corresponde a um programa | a do programa (e também a da rádio, se o programa tiver `also_default: true`) |
+| Não corresponde a nenhum programa | a da rádio (`playlist`) |
+| Não corresponde e a rádio não tem `playlist` | nenhuma: a música **não é adicionada** e fica no histórico com o estado `no_playlist` |
+
+Os programas são avaliados pela ordem da lista: ganha o primeiro que corresponda. O nome
+do programa que vem no stream mantém-se durante a publicidade e as músicas, até a rádio
+enviar outro.
+
+O histórico regista o programa de cada música (`radio2spotify history`; com `-p` mostra
+também a playlist). O `check` mostra os programas configurados, o programa que vem no
+stream e para que playlist iria uma música nesse momento. Com `-v`, cada música mostra o
+programa e como foi identificado.
 
 ## Serviço (correr sempre)
 

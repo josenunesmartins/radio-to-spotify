@@ -29,7 +29,10 @@ class ShazamRecognizer:
         from shazamio import Shazam  # import tardio: só é preciso no modo áudio
 
         async def _run() -> dict:
-            return await Shazam().recognize(str(audio_path))
+            # "async with" fecha a ligação de rede no fim (sem isso o aiohttp
+            # queixa-se de "Unclosed client session").
+            async with Shazam() as shazam:
+                return await shazam.recognize(str(audio_path))
 
         result = asyncio.run(_run())
         track = (result or {}).get("track")
