@@ -92,6 +92,25 @@ def parse_xml_title(raw: str) -> Song | None:
     return None
 
 
+def stream_program_name(raw: str | None) -> str | None:
+    """Nome do programa que a rádio envia no stream, se houver.
+
+    - XML (Bauer Media, ex.: Smooth FM): <SHOW_NAME> do bloco <AnimadorInfo>.
+    - Texto simples que não é "Artista - Título" (ex.: RUC envia "Mel E Tal"):
+      o próprio texto é o nome do programa.
+    """
+    if not raw:
+        return None
+    raw = fix_mojibake(raw).strip()
+    if raw.startswith("<"):
+        info = re.search(r"<AnimadorInfo>(.*?)</AnimadorInfo>", raw, re.DOTALL)
+        name = _xml_tag(info.group(1) if info else raw, ("SHOW_NAME", "PROGRAM", "program"))
+        return name or None
+    if parse_stream_title(raw) is not None:
+        return None  # é uma música, não um programa
+    return raw or None
+
+
 def parse_stream_title(raw: str) -> Song | None:
     """Converte o StreamTitle numa Song.
 

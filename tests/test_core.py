@@ -281,3 +281,179 @@ def test_parse_xml_entities_and_icy_wrapper():
     meta = f"StreamTitle='{xml}';StreamUrl='https://listenapi.planetradio.co.uk/x';"
     assert parse_icy_metadata(meta) == xml
     assert parse_stream_title(xml).title == "Love & Happiness"
+
+
+# ---------- programas: uma playlist por programa ----------
+
+from datetime import datetime
+
+from radio_to_spotify.programs import (Program, ProgramConfigError, ScheduleSlot,
+                                       parse_programs, resolve_program)
+from radio_to_spotify.song import stream_program_name
+
+SEG_12H = datetime(2026, 12, 7, 12, 30)   # segunda-feira, 12:30
+SEG_0030 = datetime(2026, 12, 7, 0, 30)   # segunda-feira, 00:30
+DOM_23H = datetime(2026, 12, 6, 23, 30)   # domingo, 23:30
+
+
+def test_schedule_slot_simple_and_overnight():
+    s = ScheduleSlot.parse({"days": ["seg"], "hours": "12:00-13:00"})
+    assert s.covers(SEG_12H) and not s.covers(SEG_0030)
+    noite = ScheduleSlot.parse({"days": "dom", "hours": "23:00-01:00"})  # passa a meia-noite
+    assert noite.covers(DOM_23H) and noite.covers(SEG_0030)
+    assert not noite.covers(SEG_12H)
+    ate_meia_noite = ScheduleSlot.parse({"days": "sun", "hours": "23:00-00:00"})
+    assert ate_meia_noite.covers(DOM_23H) and not ate_meia_noite.covers(SEG_0030)
+
+
+def test_schedule_days_aliases():
+    assert ScheduleSlot.parse({"days": "todos", "hours": "10:00-11:00"}).days == tuple(range(7))
+    assert ScheduleSlot.parse({"days": ["Sáb", "domingo"], "hours": "1:00-2:00"}).days == (5, 6)
+    with pytest.raises(ProgramConfigError):
+        ScheduleSlot.parse({"days": "xpto", "hours": "10:00-11:00"})
+
+
+def test_parse_programs_validation():
+    with pytest.raises(ProgramConfigError, match="match"):
+        parse_programs([{"name": "A", "playlist": "p"}], "RUC")
+    with pytest.raises(ProgramConfigError, match="playlist"):
+        parse_programs([{"name": "A", "match": "a"}], "RUC")
+    with pytest.raises(ProgramConfigError, match="desconhecidos"):
+        parse_programs([{"name": "A", "match": "a", "playlist": "p", "hora": 1}], "RUC")
+
+
+def test_resolve_by_stream_name_accents_and_case():
+    progs = parse_programs([
+        {"name": "Malandragem", "match": "^malandragem ó", "playlist": "pm"},
+        {"name": "Mel e Tal", "match": "^mel e tal", "playlist": "pmt"},
+    ], "RUC")
+    prog, how = resolve_program(progs, SEG_12H, "Mel E Tal")
+    assert prog.name == "Mel e Tal" and "nome no stream" in how
+    prog, _ = resolve_program(progs, SEG_12H, "MALANDRAGEM O MALANDRAGEM")  # sem acento
+    assert prog.name == "Malandragem"
+    assert resolve_program(progs, SEG_12H, "Café Olé") == (None, "")
+
+
+def test_resolve_by_schedule_and_order():
+    progs = parse_programs([
+        {"name": "Primeiro", "schedule": [{"days": "seg", "hours": "12:00-13:00"}],
+         "playlist": "p1"},
+        {"name": "Segundo", "match": "malandragem", "playlist": "p2"},
+    ], "RUC")
+    prog, how = resolve_program(progs, SEG_12H, "Malandragem Ó Malandragem")
+    assert prog.name == "Primeiro" and how == "grelha"   # o primeiro da lista ganha
+
+
+def test_stream_program_name():
+    assert stream_program_name("Mel E Tal") == "Mel E Tal"
+    assert stream_program_name("Artista - Música") is None        # é uma música
+    assert stream_program_name("") is None
+    assert stream_program_name(SMOOTH_XML) == "João Vaz"          # <SHOW_NAME> da Bauer
+
+
+def test_station_needs_playlist_or_programs(tmp_path):
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("stations:\n  - name: X\n    stream_url: http://x\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="playlist"):
+        load_settings(cfg)
+    cfg.write_text(
+        "stations:\n  - name: X\n    stream_url: http://x\n    programs:\n"
+        "      - name: P\n        match: p\n        playlist: pp\n", encoding="utf-8")
+    st = load_settings(cfg).stations[0]
+    assert st.playlist is None and st.programs[0].playlist == "pp"
+
+
+def _program_worker(tmp_path, monkeypatch, titles, programs, default=None, sp=None):
+    """Rádio em modo áudio: o stream envia o nome do programa e o 'Shazam' (falso)
+    devolve sempre a mesma música."""
+    from radio_to_spotify import worker as worker_mod
+    from radio_to_spotify.config import Station
+
+    it = iter(titles)
+    monkeypatch.setattr(worker_mod, "read_icy_title", lambda url: next(it))
+
+    class FakeRecognizer:
+        name = "shazam"
+        songs = iter([Song("Artista", f"Música {i}", "shazam") for i in range(10)])
+
+        def recognize(self, path):
+            return next(self.songs)
+
+    monkeypatch.setattr(worker_mod, "record_sample", lambda *a, **k: tmp_path / "x.wav")
+    station = Station(name="RUC", stream_url="http://x", playlist=default, source="audio",
+                      programs=parse_programs(programs, "RUC"))
+    history = History(tmp_path / "h.sqlite3")
+    w = StationWorker(station, history, sp or FakeSpotify(), FakeRecognizer(),
+                      threading.Event())
+    return w, history
+
+
+PROGS = [{"name": "Mel e Tal", "match": "^mel e tal", "playlist": "pl-mel"},
+         {"name": "Café Olé", "match": "caf[eé] ol[eé]", "playlist": "pl-cafe",
+          "also_default": True}]
+
+
+def test_song_goes_to_program_playlist(tmp_path, monkeypatch):
+    sp = FakeSpotify()
+    added = []
+    sp.add_track = lambda pid, uri: added.append((pid, uri))
+    sp.resolve_playlist = lambda ref: f"id:{ref}"
+    w, history = _program_worker(tmp_path, monkeypatch,
+                                 ["Mel E Tal", "Café Olé", "Outro Programa"], PROGS,
+                                 default="pl-geral", sp=sp)
+    for _ in range(3):
+        w.run_once()
+    assert [pid for pid, _ in added] == [
+        "id:pl-mel",                      # Mel e Tal -> só a do programa
+        "id:pl-cafe", "id:pl-geral",      # Café Olé -> programa + geral (also_default)
+        "id:pl-geral",                    # programa sem configuração -> geral
+    ]
+    rows = history.recent_detailed(10)[::-1]
+    assert [(r["program"], r["playlist"], r["status"]) for r in rows] == [
+        ("Mel e Tal", "pl-mel", "added"),
+        ("Café Olé", "pl-cafe", "added"),
+        ("Café Olé", "pl-geral", "added"),
+        (None, "pl-geral", "added"),
+    ]
+
+
+def test_no_default_playlist_records_history_only(tmp_path, monkeypatch, caplog):
+    import logging
+
+    sp = FakeSpotify()
+    w, history = _program_worker(tmp_path, monkeypatch, ["Outro Programa"], PROGS,
+                                 default=None, sp=sp)
+    with caplog.at_level(logging.INFO):
+        w.run_once()
+    assert sp.added == []
+    row = history.recent_detailed(1)[0]
+    assert row["status"] == "no_playlist" and row["program"] == "Outro Programa"
+    assert "não tem playlist por omissão" in caplog.text
+
+
+def test_program_name_kept_during_ads(tmp_path, monkeypatch):
+    sp = FakeSpotify()
+    sp.resolve_playlist = lambda ref: ref
+    w, history = _program_worker(tmp_path, monkeypatch, ["Mel E Tal", ""], PROGS, sp=sp)
+    w.run_once()
+    w.run_once()   # título vazio (publicidade): continua a ser o mesmo programa
+    assert [r["program"] for r in history.recent_detailed(5)] == ["Mel e Tal", "Mel e Tal"]
+
+
+def test_history_migrates_old_database(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "old.sqlite3"
+    con = sqlite3.connect(db)
+    con.executescript("""CREATE TABLE plays (id INTEGER PRIMARY KEY AUTOINCREMENT,
+        played_at TEXT NOT NULL, station TEXT NOT NULL, artist TEXT NOT NULL,
+        title TEXT NOT NULL, song_key TEXT NOT NULL, detected_by TEXT NOT NULL,
+        spotify_uri TEXT, status TEXT NOT NULL);
+        INSERT INTO plays (played_at, station, artist, title, song_key, detected_by, status)
+        VALUES ('2026-12-01', 'RUC', 'A', 'B', 'a|b', 'shazam', 'added');""")
+    con.commit(); con.close()
+    old = History(db, readonly=True).recent_detailed(5)       # só leitura, sem colunas novas
+    assert old[0]["program"] is None
+    h = History(db)                                           # escrita: acrescenta as colunas
+    h.record("RUC", Song("C", "D"), "added", program="Mel e Tal", playlist="p")
+    assert h.recent_detailed(1)[0]["program"] == "Mel e Tal"

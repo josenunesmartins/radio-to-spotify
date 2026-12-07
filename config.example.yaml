@@ -58,3 +58,35 @@ stations:
   #   source: audio
   #   interval_seconds: 90
   #   enabled: true
+
+  # RUC — Rádio Universidade de Coimbra: uma playlist por programa.
+  # O stream da RUC envia o nome do programa (ex.: "Mel E Tal"), não o da música,
+  # por isso as músicas são reconhecidas pelo áudio (precisa de --with-audio).
+  - name: RUC
+    stream_url: https://stream.ruc.pt/high
+    source: audio
+    enabled: false                     # tira esta linha para ativar
+    # Playlist por omissão: recebe as músicas dos programas que não estão abaixo.
+    # Sem esta linha, essas músicas não são adicionadas (ficam só no histórico).
+    playlist: RUC — o que tocou
+    programs:
+      # Ganha o primeiro programa que corresponda, pela ordem desta lista.
+      # match: expressão regular comparada com o nome que a rádio envia no stream
+      #        (sem distinguir maiúsculas nem acentos). Apanha também as repetições.
+      - name: Mel e Tal
+        match: "^mel e tal"
+        playlist: RUC — Mel e Tal
+      - name: Malandragem Ó Malandragem
+        match: "^malandragem"
+        playlist: RUC — Malandragem Ó Malandragem
+        also_default: true             # também para a playlist por omissão
+      # schedule: pela grelha, para rádios que não enviam o nome do programa.
+      # days: mon..sun ou seg..dom (também "todos", "weekdays", "weekend");
+      # hours: "HH:MM-HH:MM" (se acabar depois da meia-noite, ex.: "23:00-01:00").
+      - name: Santos da Casa
+        schedule:
+          - days: todos
+            hours: "19:00-20:00"
+          - days: todos                # repetição
+            hours: "07:00-08:00"
+        playlist: RUC — Santos da Casa

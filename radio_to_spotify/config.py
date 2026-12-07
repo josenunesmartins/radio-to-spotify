@@ -7,9 +7,11 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import yaml
+
+from .programs import Program, ProgramConfigError, parse_programs
 
 _ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
@@ -25,7 +27,11 @@ class ConfigError(ValueError):
 class Station:
     name: str
     stream_url: str
-    playlist: str
+    # Playlist por omissão: recebe o que não pertence a nenhum programa. Se não
+    # existir, essas músicas não são adicionadas (ficam só no histórico).
+    playlist: Optional[str] = None
+    programs: list[Program] = field(default_factory=list)
+    timezone: Optional[str] = None  # para a grelha; por omissão, a hora do sistema
     interval_seconds: int = 60
     source: str = "auto"
     sample_seconds: int = 12
@@ -88,9 +94,25 @@ def _build_station(raw: dict[str, Any], defaults: dict[str, Any]) -> Station:
     unknown = set(merged) - known
     if unknown:
         raise ConfigError(f"Campos desconhecidos na rádio {raw.get('name')!r}: {sorted(unknown)}")
-    for required in ("name", "stream_url", "playlist"):
+    for required in ("name", "stream_url"):
         if not merged.get(required):
             raise ConfigError(f"Falta o campo '{required}' numa rádio: {raw}")
+    # Os programas são só da própria rádio (não vêm de defaults).
+    merged.pop("programs", None)
+    try:
+        merged["programs"] = parse_programs(raw.get("programs"), str(merged["name"]))
+    except ProgramConfigError as exc:
+        raise ConfigError(str(exc)) from exc
+    if not merged.get("playlist") and not merged["programs"]:
+        raise ConfigError(
+            f"{merged['name']}: indica uma 'playlist' (por omissão) e/ou 'programs'.")
+    if merged.get("timezone"):
+        try:
+            from zoneinfo import ZoneInfo
+            ZoneInfo(merged["timezone"])
+        except Exception as exc:
+            raise ConfigError(f"{merged['name']}: timezone inválida "
+                              f"{merged['timezone']!r}: {exc}") from exc
     station = Station(**merged)
     if station.source not in VALID_SOURCES:
         raise ConfigError(f"{station.name}: source deve ser um de {sorted(VALID_SOURCES)}")

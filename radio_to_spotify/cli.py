@@ -13,7 +13,7 @@ from . import __version__
 from .config import ConfigError, Settings, Station, find_config, load_settings
 from .history import History
 from .recognize import build_recognizer, shazam_available
-from .song import parse_stream_title
+from .song import parse_stream_title, stream_program_name
 from .stream import ffmpeg_available, read_icy_title
 
 log = logging.getLogger("radio2spotify")
@@ -142,7 +142,15 @@ def cmd_check(args, settings: Settings) -> int:
     for s in _select(settings, args.station):
         print(f"\n== {s.name}")
         print(f"   stream:   {s.stream_url}")
-        print(f"   playlist: {s.playlist}   source: {s.source}")
+        print(f"   playlist: {s.playlist or '(nenhuma por omissão)'}   source: {s.source}")
+        for prog in s.programs:
+            how = []
+            if prog.match:
+                how.append(f"nome no stream ~ {prog.match!r}")
+            if prog.schedule:
+                how.append(f"grelha ({len(prog.schedule)} horário(s))")
+            extra = " + playlist por omissão" if prog.also_default else ""
+            print(f"   programa: {prog.name} -> {prog.playlist}{extra}  [{', '.join(how)}]")
         try:
             title = read_icy_title(s.stream_url)
             if title is None:
@@ -156,6 +164,23 @@ def cmd_check(args, settings: Settings) -> int:
                 print(f"   título no stream: {shown!r}")
                 print(f"   -> música: {song}" if song
                       else "   -> não parece uma música (sem artista e título reconhecíveis)")
+                stream_prog = stream_program_name(title)
+                if stream_prog:
+                    print(f"   -> programa no stream: {stream_prog}")
+            if s.programs:
+                from datetime import datetime
+                from .programs import resolve_program
+                now = datetime.now()
+                if s.timezone:
+                    from zoneinfo import ZoneInfo
+                    now = datetime.now(ZoneInfo(s.timezone))
+                prog, how = resolve_program(
+                    s.programs, now, stream_program_name(title) if title else None)
+                if prog:
+                    print(f"   -> agora: programa {prog.name!r} ({how}) -> {prog.playlist}")
+                else:
+                    dest = s.playlist or "nenhuma: não seria adicionada"
+                    print(f"   -> agora: nenhum programa corresponde -> playlist: {dest}")
         except Exception as exc:
             ok = False
             print(f"   ERRO a ligar ao stream: {exc}")
@@ -169,9 +194,12 @@ def cmd_check(args, settings: Settings) -> int:
 
 def cmd_history(args, settings: Settings) -> int:
     history = History(settings.database_path, readonly=True)
-    rows = history.recent(args.limit, args.station[0] if args.station else None)
-    for played_at, station, artist, title, status in rows:
-        print(f"{played_at}  {station:<25.25}  {status:<20}  {artist} - {title}")
+    rows = history.recent_detailed(args.limit, args.station[0] if args.station else None)
+    for r in rows:
+        program = r["program"] or "-"
+        print(f"{r['played_at']}  {r['station']:<22.22}  {program:<24.24}  "
+              f"{r['status']:<20}  {r['artist']} - {r['title']}"
+              + (f"  -> {r['playlist']}" if args.playlists and r["playlist"] else ""))
     if not rows:
         print("Ainda não há histórico.")
     return 0
@@ -213,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_hist = sub.add_parser("history", parents=[common], help="ver as últimas músicas detetadas")
     p_hist.add_argument("-n", "--limit", type=int, default=20)
+    p_hist.add_argument("-p", "--playlists", action="store_true",
+                        help="mostrar também a playlist de destino")
     p_hist.add_argument("-s", "--station", action="append")
 
     args = parser.parse_args(argv)
