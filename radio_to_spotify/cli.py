@@ -19,12 +19,13 @@ log = logging.getLogger("radio2spotify")
 
 
 def _setup_logging(verbose: bool) -> None:
-    logging.basicConfig(
-        level=logging.DEBUG if verbose else logging.INFO,
-        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S",
-    )
-    for noisy in ("urllib3", "spotipy", "asyncio", "aiohttp"):
+    # Em detalhe (-v), cada linha diz de que rádio é ([nome-da-radio]): com várias
+    # rádios a correr ao mesmo tempo, as linhas misturam-se.
+    fmt = ("%(asctime)s %(levelname)-5s [%(threadName)s] %(message)s" if verbose
+           else "%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, format=fmt,
+                        datefmt="%Y-%m-%d %H:%M:%S")
+    for noisy in ("urllib3", "spotipy", "asyncio", "aiohttp", "shazamio", "shazamio_core"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
@@ -105,11 +106,16 @@ def cmd_run(args, settings: Settings) -> int:
     ]
 
     if args.once:
+        main_thread = threading.current_thread()
+        main_name = main_thread.name
         for w in workers:
+            main_thread.name = w.station.slug  # para os logs dizerem de que rádio são
             try:
                 w.run_once()
             except Exception as exc:
                 log.error("%s: %s", w.station.name, exc)
+                log.debug("Detalhe:", exc_info=True)
+        main_thread.name = main_name
         history.close()
         return 0
 
@@ -168,15 +174,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-c", "--config", default=None,
                         help="ficheiro de configuração (por omissão: $R2S_CONFIG, ou "
                              "config.yaml na pasta atual, ou na pasta do projeto)")
-    parser.add_argument("-v", "--verbose", action="store_true", help="mais detalhe nos logs")
+    parser.add_argument("-v", "--verbose", action="store_true",
+                        help="mais detalhe nos logs: metadados do stream, pesquisa no "
+                             "Spotify e motivo de cada decisão")
     parser.add_argument("--version", action="version", version=__version__)
+    # -v também é aceite depois do comando (ex.: "run -v").
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("-v", "--verbose", action="store_true", default=argparse.SUPPRESS,
+                        help="mais detalhe nos logs: metadados do stream, pesquisa no "
+                             "Spotify e motivo de cada decisão")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_login = sub.add_parser("login", help="autorizar o acesso à tua conta Spotify (uma vez)")
+    p_login = sub.add_parser("login", parents=[common], help="autorizar o acesso à tua conta Spotify (uma vez)")
     p_login.add_argument("--token-only", action="store_true",
                          help="escrever só o refresh token no stdout (instruções no stderr)")
 
-    p_run = sub.add_parser("run", help="arrancar o serviço")
+    p_run = sub.add_parser("run", parents=[common], help="arrancar o serviço")
     p_run.add_argument("-s", "--station", action="append", help="só esta rádio (repetível)")
     p_run.add_argument("--once", action="store_true", help="um único ciclo e sair")
     p_run.add_argument("--dry-run", action="store_true",
@@ -184,10 +197,10 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--no-spotify", action="store_true",
                        help="só deteta e regista as músicas, sem Spotify")
 
-    p_check = sub.add_parser("check", help="testar a configuração e os streams")
+    p_check = sub.add_parser("check", parents=[common], help="testar a configuração e os streams")
     p_check.add_argument("-s", "--station", action="append")
 
-    p_hist = sub.add_parser("history", help="ver as últimas músicas detetadas")
+    p_hist = sub.add_parser("history", parents=[common], help="ver as últimas músicas detetadas")
     p_hist.add_argument("-n", "--limit", type=int, default=20)
     p_hist.add_argument("-s", "--station", action="append")
 

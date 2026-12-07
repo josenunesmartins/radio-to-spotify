@@ -11,7 +11,7 @@ from pathlib import Path
 
 import requests
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("radio2spotify.stream")
 
 USER_AGENT = "radio-to-spotify/1.0 (+https://github.com/)"
 
@@ -34,7 +34,10 @@ def read_icy_title(url: str, timeout: float = 15.0) -> str | None:
     with requests.get(url, headers=headers, stream=True, timeout=timeout) as resp:
         resp.raise_for_status()
         metaint = resp.headers.get("icy-metaint")
+        log.debug("Stream: %s %s, icy-name=%r, icy-metaint=%r", resp.status_code,
+                  resp.headers.get("content-type"), resp.headers.get("icy-name"), metaint)
         if not metaint:
+            log.debug("A rádio não envia metadados ICY (sem cabeçalho icy-metaint).")
             return None
         metaint = int(metaint)
         raw = resp.raw
@@ -44,8 +47,10 @@ def read_icy_title(url: str, timeout: float = 15.0) -> str | None:
             return None
         length = length_byte[0] * 16
         if length == 0:
+            log.debug("Bloco de metadados ICY vazio (a rádio não enviou título).")
             return None
         meta = _decode(raw.read(length).rstrip(b"\x00"))
+    log.debug("Metadados ICY recebidos: %r", meta)
     return parse_icy_metadata(meta)
 
 

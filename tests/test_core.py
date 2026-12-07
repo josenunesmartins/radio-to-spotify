@@ -221,3 +221,32 @@ def test_login_token_only_prints_just_the_token(monkeypatch, capsys):
     assert rc == 0
     assert captured.out == "RT-123\n"          # só o token vai para o stdout (eval)
     assert "José" in captured.err
+
+
+# ---------- motivos nos logs ----------
+
+def test_log_reason_when_ignored_or_repeated(tmp_path, monkeypatch, caplog):
+    import logging
+
+    sp = FakeSpotify()
+    w, _ = _worker(tmp_path, monkeypatch, ["Anuncio - Jingle de Natal", "A - Um", "A - Um"], sp,
+                   )
+    w._ignore.append(__import__("re").compile("jingle", __import__("re").I))
+    with caplog.at_level(logging.DEBUG):
+        for _ in range(3):
+            w.run_once()
+    text = caplog.text
+    assert "ignorado pelo padrão 'jingle'" in text
+    assert "mesma música da verificação anterior" in text
+    assert "Adicionada à playlist 'p'" in text
+
+
+def test_log_reason_when_match_is_weak(tmp_path, monkeypatch, caplog):
+    import logging
+
+    sp = FakeSpotify(match=False)
+    sp.last_best = TrackMatch(uri="spotify:track:9", artist="Outro", title="Coisa", score=0.31)
+    w, _ = _worker(tmp_path, monkeypatch, ["C - Três"], sp)
+    with caplog.at_level(logging.INFO):
+        w.run_once()
+    assert "semelhança 0.31, abaixo do mínimo 0.60" in caplog.text

@@ -86,11 +86,54 @@ Em modo local escreve `./radio2spotify`; depois de instalado, só `radio2spotify
 | `run --no-spotify` | Só deteta e regista o que toca, sem Spotify |
 | `run -s "Nome"` | Só essa rádio (pode repetir-se) |
 | `history [-n 50]` | Últimas músicas detetadas e o que lhes aconteceu |
-| `-v` | Mais detalhe nos logs (antes do comando: `-v run`) |
+| `-v` | Mais detalhe nos logs (ver [Ver o que o programa está a fazer](#ver-o-que-o-programa-está-a-fazer--v)) — antes ou depois do comando: `-v run` ou `run -v` |
 | `-c ficheiro.yaml` | Usa outro ficheiro de configuração |
 
 No histórico, o estado de cada música é `added` (adicionada), `already_in_playlist`
 (já lá estava), `not_found` (não encontrada no Spotify) ou `dry_run` (ensaio).
+
+### Ver o que o programa está a fazer (`-v`)
+
+Sem `-v`, cada música nova dá uma linha `A tocar: ...` e outra com o resultado:
+`Adicionada à playlist '...'` ou `Não adicionada: <motivo>`.
+
+Com `-v` (por exemplo `radio2spotify run -v`), cada linha diz de que rádio é e aparece
+também:
+
+- **o que veio no stream:** os cabeçalhos (`icy-name`, `icy-metaint`), o bloco de
+  metadados ICY tal como chegou (`StreamTitle='...'`) e como foi interpretado
+  (artista e título); se a rádio não envia título, diz isso;
+- **o reconhecimento de áudio**, quando é usado: quantos segundos gravou e o que o
+  Shazam/AudD devolveu;
+- **a pesquisa no Spotify:** cada pesquisa feita, cada resultado com a sua semelhança
+  (0 a 1) e qual foi escolhido;
+- **a playlist:** nome, id e a faixa adicionada.
+
+Motivos possíveis para uma música não ser adicionada:
+
+| Motivo | Quando |
+|---|---|
+| `ignorado pelo padrão '...'` | o título corresponde a um dos `ignore_patterns` (jingles, publicidade) — só com `-v` |
+| `é a mesma música da verificação anterior` | a música ainda está a tocar — só com `-v` |
+| `a pesquisa no Spotify não devolveu resultados` | a música não existe no Spotify (ou o título vem muito diferente) |
+| `o resultado mais parecido foi ... com semelhança X, abaixo do mínimo Y` | o Spotify encontrou algo, mas pouco parecido; podes baixar o `min_match_score` |
+| `... já está na playlist '...'` | já tinha sido adicionada antes (`skip_if_in_playlist`) |
+| `modo --dry-run` / `modo --no-spotify` | ensaio, nada é adicionado |
+
+Exemplo com `-v`:
+
+```
+00:13:26 DEBUG [radio-voz-de-alenquer] Metadados ICY recebidos: "StreamTitle='SUSANA FÉLIX - MAIS OLHOS QUE BARRIGA';"
+00:13:26 DEBUG [radio-voz-de-alenquer] Detetado: artista='SUSANA FÉLIX', título='MAIS OLHOS QUE BARRIGA' (via metadata)
+00:13:26 INFO  [radio-voz-de-alenquer] A tocar: SUSANA FÉLIX - MAIS OLHOS QUE BARRIGA  [metadata]
+00:13:26 DEBUG [radio-voz-de-alenquer] Pesquisa no Spotify: track:"MAIS OLHOS QUE BARRIGA" artist:"SUSANA FÉLIX" -> 2 resultado(s)
+00:13:26 DEBUG [radio-voz-de-alenquer]     1.00  Susana Félix - Mais Olhos Que Barriga  (spotify:track:1…)
+00:13:26 DEBUG [radio-voz-de-alenquer]     0.94  Susana Félix - Mais Olhos Que Barriga - Ao Vivo  (spotify:track:2…)
+00:13:26 INFO  [radio-voz-de-alenquer]   Adicionada à playlist 'Rádio Voz de Alenquer — o que tocou': Susana Félix - Mais Olhos Que Barriga
+```
+
+Para o serviço correr com `-v`, edita a linha `ExecStart` do serviço (`radio2spotify --paths`
+mostra onde está) para `... -v run` e reinicia-o; os detalhes aparecem no `journalctl`.
 
 Opções de instalação e serviço:
 

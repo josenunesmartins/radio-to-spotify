@@ -14,7 +14,7 @@ from spotipy.oauth2 import SpotifyOAuth
 
 from .song import Song, clean_for_search, normalize, similarity
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("radio2spotify.spotify")
 
 SCOPES = "playlist-read-private playlist-modify-public playlist-modify-private"
 DEFAULT_REDIRECT_URI = "http://127.0.0.1:8888/callback"
@@ -121,6 +121,8 @@ class SpotifyPlaylists:
             )
         self.sp = spotipy.Spotify(auth_manager=auth, requests_timeout=20, retries=3)
         self._lock = threading.Lock()
+        self.last_best: TrackMatch | None = None
+        self.last_count = 0
         self._playlist_ids: dict[str, str] = {}
         self._playlist_contents: dict[str, set[str]] = {}
 
@@ -140,6 +142,7 @@ class SpotifyPlaylists:
                 pid = playlist
             else:
                 pid = self._find_or_create_by_name(playlist)
+            log.debug("Playlist %r -> id %s", playlist, pid)
             self._playlist_ids[playlist] = pid
             return pid
 
@@ -184,6 +187,8 @@ class SpotifyPlaylists:
     # ---------- pesquisa ----------
 
     def find_track(self, song: Song, min_score: float) -> TrackMatch | None:
+        """Procura a música. Deixa em self.last_best / self.last_count o melhor
+        candidato e o número de resultados, para explicar porque não foi aceite."""
         artist = clean_for_search(song.artist)
         title = clean_for_search(song.title)
         queries = [f'track:"{title}" artist:"{artist}"', f"{artist} {title}"]
@@ -191,19 +196,23 @@ class SpotifyPlaylists:
         seen: set[str] = set()
         for query in queries:
             items = self.sp.search(q=query, type="track", limit=10)["tracks"]["items"]
+            log.debug("Pesquisa no Spotify: %s -> %d resultado(s)", query, len(items))
             for item in items:
                 if not item or item["uri"] in seen:
                     continue
                 seen.add(item["uri"])
                 match = _score(item, artist, title)
+                log.debug("    %.2f  %s  (%s)", match.score, match, match.uri)
                 if best is None or match.score > best.score:
                     best = match
             if best and best.score >= 0.9:
                 break
+        self.last_best, self.last_count = best, len(seen)
+        if best:
+            log.debug("Melhor resultado: %s (semelhança %.2f; mínimo aceite %.2f)",
+                      best, best.score, min_score)
         if best and best.score >= min_score:
             return best
-        if best:
-            log.info("Melhor resultado no Spotify era fraco (%.2f): %s", best.score, best)
         return None
 
 

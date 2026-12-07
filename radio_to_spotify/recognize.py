@@ -11,7 +11,7 @@ import requests
 
 from .song import Song
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("radio2spotify.recognize")
 
 
 class Recognizer(Protocol):
