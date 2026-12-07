@@ -9,7 +9,7 @@
 # Definições globais (cada rádio pode sobrepor qualquer uma delas)
 defaults:
   # De quantos em quantos segundos se verifica o que está a tocar.
-  interval_seconds: 60
+  interval_seconds: 120
 
   # De onde vem o nome da música:
   #   auto     -> usa o título que a rádio envia no stream; se não houver, reconhece o áudio

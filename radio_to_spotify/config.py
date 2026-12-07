@@ -32,7 +32,7 @@ class Station:
     playlist: Optional[str] = None
     programs: list[Program] = field(default_factory=list)
     timezone: Optional[str] = None  # para a grelha; por omissão, a hora do sistema
-    interval_seconds: int = 60
+    interval_seconds: int = 120
     source: str = "auto"
     sample_seconds: int = 12
     recognizer: str = "shazam"

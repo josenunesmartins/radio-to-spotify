@@ -60,7 +60,7 @@ def test_example_config_loads(monkeypatch, tmp_path):
     settings = load_settings(cfg)
     st = settings.stations[0]
     assert st.name == "Rádio Voz de Alenquer"
-    assert st.interval_seconds == 60
+    assert st.interval_seconds == 120
     # padrões globais + da rádio somam-se
     assert "jingle" in st.ignore_patterns and "^radio alenquer$" in st.ignore_patterns
 

@@ -263,7 +263,7 @@ Cada rádio tem:
 | `programs` | Programas da rádio, cada um com a sua playlist — ver [Uma playlist por programa](#uma-playlist-por-programa) |
 | `timezone` | Fuso horário da grelha dos programas (ex.: `Europe/Lisbon`); por omissão, o do sistema |
 | `source` | `auto` (título do stream, senão áudio), `metadata` ou `audio` |
-| `interval_seconds` | De quanto em quanto tempo verifica (mín. 15) |
+| `interval_seconds` | De quanto em quanto tempo verifica, em segundos (por omissão 120; mín. 15) |
 | `recognizer` | `shazam` ou `audd` |
 | `ignore_patterns` | Expressões regulares de títulos a ignorar |
 | `enabled` | `false` para desligar uma rádio sem a apagar |
