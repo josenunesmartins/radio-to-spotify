@@ -35,12 +35,14 @@ cada coisa.
 
 ## Guia rápido
 
+1. **Descarregar o projeto**, para a pasta que quiseres (ex.: ~/src)
 ```bash
-# 1. Descarregar o projeto, para a pasta que quiseres (ex.: ~/src)
 git clone https://github.com/josenunesmartins/radio-to-spotify.git
 cd radio-to-spotify
+```
 
-# 2. Testar localmente: na primeira vez cria o .venv e o config.yaml sozinho
+2. **Testar localmente**: na primeira vez cria o .venv e o config.yaml sozinho
+```bash
 ./radio2spotify check
 ```
 
